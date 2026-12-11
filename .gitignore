@@ -15,3 +15,4 @@ android-livesync/.gradle/
 android-livesync/local.properties
 android-livesync/**/build/
 android-livesync/.idea/
+android-livesync/**/*.apk
