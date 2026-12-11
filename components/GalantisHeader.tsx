@@ -2,7 +2,8 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { ChevronDown, Instagram, MessageCircle, Phone } from 'lucide-react';
+import Link from 'next/link';
+import { ChevronDown, Instagram, Lock, MessageCircle, Phone } from 'lucide-react';
 import {
   FEEDBACK_PRINTS,
   FeedbackPrint,
@@ -19,15 +20,25 @@ import {
 interface GalantisHeaderProps {
   menuOpen: boolean;
   onToggleMenu: () => void;
+  isBudgetActive?: boolean;
+  onSelectBudget?: () => void;
+  onSelectHome?: () => void;
+  currentPage?: 'home' | 'fotolink';
+  rightSlot?: React.ReactNode;
 }
 
 type AccordionSection = 'about' | 'feedbacks' | null;
 
-const MAX_PHOTO_ROTATION_DEG = 22;
+const MAX_FEEDBACK_HOVER_TILT_DEG = 12;
 
 export default function GalantisHeader({
   menuOpen,
   onToggleMenu,
+  isBudgetActive = false,
+  onSelectBudget,
+  onSelectHome,
+  currentPage = 'home',
+  rightSlot,
 }: GalantisHeaderProps) {
   const [activeSection, setActiveSection] = useState<AccordionSection>(null);
   const [feedbackPrints, setFeedbackPrints] = useState<FeedbackPrint[]>(FEEDBACK_PRINTS);
@@ -40,20 +51,6 @@ export default function GalantisHeader({
     playUiSoundEffect(type, velocityPxPerSec);
     setSoundLog((prev) => ({ last: type, count: prev.count + 1 }));
   };
-
-  // 3D Rotatable Photo state for "Sobre Mim"
-  const cardRef = useRef<HTMLDivElement | null>(null);
-  const [rotation, setRotation] = useState<{ rotateX: number; rotateY: number }>({
-    rotateX: 4,
-    rotateY: -8,
-  });
-  const [isInteractingPhoto, setIsInteractingPhoto] = useState(false);
-  const dragOriginRef = useRef<{
-    x: number;
-    y: number;
-    startRx: number;
-    startRy: number;
-  } | null>(null);
 
   // Infinite 3D Feedback Carousel state
   const carouselStageRef = useRef<HTMLDivElement | null>(null);
@@ -313,54 +310,17 @@ export default function GalantisHeader({
     setActiveSection(isClosing ? null : section);
   };
 
-  // Sobre Mim 3D Photo handlers
-  const updateRotationFromPoint = (clientX: number, clientY: number) => {
-    const el = cardRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-
-    if (dragOriginRef.current) {
-      const dx = (clientX - dragOriginRef.current.x) / (rect.width * 0.55);
-      const dy = (clientY - dragOriginRef.current.y) / (rect.height * 0.55);
-      const normX = dragOriginRef.current.startRy / MAX_PHOTO_ROTATION_DEG + dx;
-      const normY = -dragOriginRef.current.startRx / MAX_PHOTO_ROTATION_DEG + dy;
-      setRotation(computeClampedPhotoRotation(normX, normY, MAX_PHOTO_ROTATION_DEG));
-    } else {
-      const normX = ((clientX - rect.left) / rect.width) * 2 - 1;
-      const normY = ((clientY - rect.top) / rect.height) * 2 - 1;
-      setRotation(computeClampedPhotoRotation(normX, normY, MAX_PHOTO_ROTATION_DEG));
-    }
+  // Clicking "Orçamento" or "Início" closes the menu exactly like normal menu close (sound + icon rotation)
+  const handleSelectBudgetClick = () => {
+    triggerSound('menu-close');
+    setActiveSection(null);
+    onSelectBudget?.();
   };
 
-  const handlePhotoPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    setIsInteractingPhoto(true);
-    dragOriginRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      startRx: rotation.rotateX,
-      startRy: rotation.rotateY,
-    };
-  };
-
-  const handlePhotoPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    updateRotationFromPoint(e.clientX, e.clientY);
-  };
-
-  const handlePhotoPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    dragOriginRef.current = null;
-    setIsInteractingPhoto(false);
-  };
-
-  const handlePhotoPointerLeave = () => {
-    if (!dragOriginRef.current) {
-      setIsInteractingPhoto(false);
-      setRotation({ rotateX: 4, rotateY: -8 });
-    }
+  const handleSelectHomeClick = () => {
+    triggerSound('menu-close');
+    setActiveSection(null);
+    onSelectHome?.();
   };
 
   // Feedbacks 3D Carousel pointer & wheel handlers
@@ -374,6 +334,11 @@ export default function GalantisHeader({
     phys.lastT = performance.now();
     phys.targetScrollX = phys.scrollX;
     phys.vx = 0;
+    setCarouselState((prev) =>
+      prev.hoveredSlot === null
+        ? prev
+        : { ...prev, hoveredSlot: null, tiltRx: 0, tiltRy: 0 }
+    );
     wakeCarouselLoop();
   };
 
@@ -420,13 +385,17 @@ export default function GalantisHeader({
 
   const handleCardPointerMove = (
     e: React.PointerEvent<HTMLDivElement>,
-    slotIndex: number
+    slotIndex: number,
+    absNormX: number
   ) => {
+    if (carouselPhysicsRef.current.isDragging || absNormX > 0.72) {
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    const clamped = computeClampedPhotoRotation(nx, ny, MAX_PHOTO_ROTATION_DEG);
+    const clamped = computeClampedPhotoRotation(nx, ny, MAX_FEEDBACK_HOVER_TILT_DEG);
     setCarouselState((prev) => ({
       ...prev,
       hoveredSlot: slotIndex,
@@ -435,9 +404,9 @@ export default function GalantisHeader({
     }));
   };
 
-  const handleCardPointerLeave = () => {
+  const handleCardPointerLeave = (slotIndex: number) => {
     setCarouselState((prev) =>
-      prev.hoveredSlot === null
+      prev.hoveredSlot !== slotIndex
         ? prev
         : { ...prev, hoveredSlot: null, tiltRx: 0, tiltRy: 0 }
     );
@@ -466,46 +435,59 @@ export default function GalantisHeader({
 
   return (
     <>
-      {/* Top Header Bar: Multi-stop smooth black gradient + GALANTIS logo + Rotating 3-dot triangle button */}
+      {/* Top Header Bar: Multi-stop smooth black gradient + GALANTIS logo + horizontally aligned menu button */}
       <header
         aria-label="Galantis"
-        className="fixed top-0 left-0 right-0 z-30 pointer-events-none h-32 md:h-40 flex items-start justify-between px-5 pt-4 md:px-8 md:pt-6"
+        className="fixed top-0 left-0 right-0 z-30 pointer-events-none h-24 md:h-36 flex items-center justify-between px-5 md:px-8"
         style={{
           background:
-            'linear-gradient(180deg, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.58) 32%, rgba(0,0,0,0.22) 68%, rgba(0,0,0,0) 100%)',
+            'linear-gradient(180deg, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.58) 38%, rgba(0,0,0,0.22) 72%, rgba(0,0,0,0) 100%)',
         }}
       >
-        <h1 className="select-none flex items-start">
-          <img
-            src="/logo/logo.png"
-            alt="GALANTIS"
-            className="h-[84px] md:h-[120px] w-auto object-contain drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]"
-          />
+        <h1 className="select-none flex items-center">
+          {currentPage === 'fotolink' ? (
+            <Link href="/" className="pointer-events-auto flex items-center focus:outline-none">
+              <img
+                src="/logo/logo.png"
+                alt="GALANTIS"
+                className="h-[84px] md:h-[120px] w-auto object-contain drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]"
+              />
+            </Link>
+          ) : (
+            <img
+              src="/logo/logo.png"
+              alt="GALANTIS"
+              className="h-[84px] md:h-[120px] w-auto object-contain drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]"
+            />
+          )}
         </h1>
 
-        <button
-          type="button"
-          onClick={handleToggleMenuClick}
-          aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'}
-          aria-expanded={menuOpen}
-          data-testid="menu-toggle-button"
-          className="pointer-events-auto relative w-11 h-11 -mr-2 -mt-1 flex items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60 rounded-full"
-        >
-          <span
-            data-testid="triangle-dots-icon"
-            className="relative w-5 h-5 block transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
-            style={{
-              transform: menuOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-            }}
+        <div className="flex items-center gap-2 sm:gap-3">
+          {rightSlot}
+          <button
+            type="button"
+            onClick={handleToggleMenuClick}
+            aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'}
+            aria-expanded={menuOpen}
+            data-testid="menu-toggle-button"
+            className="pointer-events-auto relative w-11 h-11 -mr-2 flex items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60 rounded-full"
           >
-            {/* Top vertex dot */}
-            <span className="absolute top-[2px] left-1/2 -translate-x-1/2 w-[4.5px] h-[4.5px] rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.6)]" />
-            {/* Bottom-left vertex dot */}
-            <span className="absolute bottom-[2.5px] left-[2px] w-[4.5px] h-[4.5px] rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.6)]" />
-            {/* Bottom-right vertex dot */}
-            <span className="absolute bottom-[2.5px] right-[2px] w-[4.5px] h-[4.5px] rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.6)]" />
-          </span>
-        </button>
+            <span
+              data-testid="triangle-dots-icon"
+              className="relative w-5 h-5 block transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{
+                transform: menuOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+              }}
+            >
+              {/* Top vertex dot */}
+              <span className="absolute top-[2px] left-1/2 -translate-x-1/2 w-[4.5px] h-[4.5px] rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.6)]" />
+              {/* Bottom-left vertex dot */}
+              <span className="absolute bottom-[2.5px] left-[2px] w-[4.5px] h-[4.5px] rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.6)]" />
+              {/* Bottom-right vertex dot */}
+              <span className="absolute bottom-[2.5px] right-[2px] w-[4.5px] h-[4.5px] rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.6)]" />
+            </span>
+          </button>
+        </div>
       </header>
 
       {/* Top-to-bottom feathered gradient veil + Collapsible Accordion Items + Always-Visible Social Icons */}
@@ -546,6 +528,49 @@ export default function GalantisHeader({
             transitionDelay: menuOpen ? '80ms' : '0ms',
           }}
         >
+          {/* SHORTCUT ITEM: INÍCIO (shown when user is on Orçamento or FotoLink page) */}
+          {(isBudgetActive || currentPage === 'fotolink') && (
+            <div className="w-full border-b border-white/15">
+              {currentPage === 'fotolink' ? (
+                <Link
+                  href="/"
+                  onClick={() => {
+                    triggerSound('menu-close');
+                    setActiveSection(null);
+                    onToggleMenu();
+                  }}
+                  data-testid="menu-item-home"
+                  tabIndex={menuOpen ? 0 : -1}
+                  className="w-full py-3 sm:py-3.5 md:py-4 flex items-center justify-between text-left cursor-pointer group focus:outline-none"
+                >
+                  <span
+                    className="text-white/90 group-hover:text-white uppercase tracking-[0.22em] text-[16px] sm:text-[19px] md:text-[23px] lg:text-[25px] font-normal transition-colors"
+                    style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
+                  >
+                    Início
+                  </span>
+                  <ChevronDown className="w-4 h-4 sm:w-5 sm:h-5 md:w-6 md:h-6 text-white/60 group-hover:text-white -rotate-90 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]" />
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSelectHomeClick}
+                  data-testid="menu-item-home"
+                  tabIndex={menuOpen ? 0 : -1}
+                  className="w-full py-3 sm:py-3.5 md:py-4 flex items-center justify-between text-left cursor-pointer group focus:outline-none"
+                >
+                  <span
+                    className="text-white/90 group-hover:text-white uppercase tracking-[0.22em] text-[16px] sm:text-[19px] md:text-[23px] lg:text-[25px] font-normal transition-colors"
+                    style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
+                  >
+                    Início
+                  </span>
+                  <ChevronDown className="w-4 h-4 sm:w-5 sm:h-5 md:w-6 md:h-6 text-white/60 group-hover:text-white transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]" />
+                </button>
+              )}
+            </div>
+          )}
+
           {/* ACCORDION ITEM 1: SOBRE MIM */}
           <div className="w-full border-b border-white/15">
             <button
@@ -586,38 +611,18 @@ export default function GalantisHeader({
                     fontVariantNumeric: 'lining-nums tabular-nums',
                   }}
                 >
-                  {/* 3D Rotatable Photo in exact vertical 2:3 proportion floated on the left so text flows on its right, then wraps edge-to-edge below it */}
+                  {/* Clean flat portrait in vertical 2:3 proportion floated on the left */}
                   <div
-                    ref={cardRef}
-                    data-testid="about-3d-photo"
+                    data-testid="about-photo"
                     data-aspect="2:3"
-                    data-rotate-x={String(rotation.rotateX)}
-                    data-rotate-y={String(rotation.rotateY)}
-                    data-max-deg={String(MAX_PHOTO_ROTATION_DEG)}
-                    onPointerDown={handlePhotoPointerDown}
-                    onPointerMove={handlePhotoPointerMove}
-                    onPointerUp={handlePhotoPointerUp}
-                    onPointerCancel={handlePhotoPointerUp}
-                    onPointerLeave={handlePhotoPointerLeave}
                     role="img"
-                    aria-label="Retrato 3D interativo de Julio Aparecido de Oliveira"
-                    className="float-left mr-3.5 sm:mr-4 md:mr-6 mb-1.5 md:mb-2 w-[96px] h-[144px] sm:w-[116px] sm:h-[174px] md:w-[136px] md:h-[204px] lg:w-[144px] lg:h-[216px] aspect-[2/3] select-none touch-none cursor-grab active:cursor-grabbing"
+                    aria-label="Retrato de Julio Aparecido de Oliveira"
+                    className="float-left mr-3.5 sm:mr-4 md:mr-6 mb-1.5 md:mb-2 w-[96px] h-[144px] sm:w-[116px] sm:h-[174px] md:w-[136px] md:h-[204px] lg:w-[144px] lg:h-[216px] aspect-[2/3] select-none"
                     style={{
-                      perspective: '900px',
                       shapeOutside: 'margin-box',
                     }}
                   >
-                    <div
-                      className={`relative w-full h-full rounded-[10px] overflow-hidden border border-white/20 shadow-[0_16px_38px_rgba(0,0,0,0.85)] ${
-                        isInteractingPhoto
-                          ? 'transition-transform duration-75 ease-out'
-                          : 'transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                      }`}
-                      style={{
-                        transformStyle: 'preserve-3d',
-                        transform: `rotateX(${rotation.rotateX}deg) rotateY(${rotation.rotateY}deg) scale3d(1.02, 1.02, 1.02)`,
-                      }}
-                    >
+                    <div className="relative w-full h-full rounded-[10px] overflow-hidden border border-white/20 shadow-[0_16px_38px_rgba(0,0,0,0.85)]">
                       <Image
                         src="/logo/eu.jpg"
                         alt="Julio Aparecido de Oliveira"
@@ -625,16 +630,6 @@ export default function GalantisHeader({
                         sizes="(max-width: 640px) 160px, 240px"
                         className="object-cover pointer-events-none"
                         referrerPolicy="no-referrer"
-                      />
-                      <div
-                        className="absolute inset-0 pointer-events-none"
-                        style={{
-                          background: `radial-gradient(circle at ${
-                            50 + rotation.rotateY * 1.6
-                          }% ${
-                            50 - rotation.rotateX * 1.6
-                          }%, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.0) 65%)`,
-                        }}
                       />
                     </div>
                   </div>
@@ -712,7 +707,7 @@ export default function GalantisHeader({
                       const isHovered = carouselState.hoveredSlot === item.slotIndex;
                       const tiltX = isHovered ? carouselState.tiltRx : 2.5;
                       const tiltY = isHovered
-                        ? item.carouselRotateY * 0.55 + carouselState.tiltRy
+                        ? Math.max(-52, Math.min(52, item.carouselRotateY + carouselState.tiltRy))
                         : item.carouselRotateY;
 
                       return (
@@ -721,40 +716,51 @@ export default function GalantisHeader({
                           data-testid="feedback-carousel-card"
                           data-slot={String(item.slotIndex)}
                           data-print-id={item.print.id}
-                          onPointerMove={(e) => handleCardPointerMove(e, item.slotIndex)}
-                          onPointerLeave={handleCardPointerLeave}
-                          className="absolute top-1/2 left-0 aspect-square rounded-[16px] overflow-hidden border border-white/20 shadow-[0_18px_44px_rgba(0,0,0,0.88)] will-change-transform"
+                          onPointerMove={(e) =>
+                            handleCardPointerMove(e, item.slotIndex, Math.abs(item.normX))
+                          }
+                          onPointerLeave={() => handleCardPointerLeave(item.slotIndex)}
+                          className="absolute top-1/2 left-0 aspect-square will-change-transform"
                           style={{
                             width: `${cardSize}px`,
                             height: `${cardSize}px`,
                             transformStyle: 'preserve-3d',
+                            // Outer hitbox stays planar (no hover tilt) so hovering corners never causes jitter
                             transform: `translate3d(${
                               item.centerX - cardSize * 0.5
-                            }px, -50%, ${item.translateZ}px) rotateY(${tiltY}deg) rotateX(${tiltX}deg) scale(${item.scale})`,
-                            filter: item.blurPx > 0 ? `blur(${item.blurPx}px)` : 'none',
+                            }px, -50%, ${item.translateZ}px) scale(${item.scale})`,
                             opacity: item.opacity,
                             zIndex: Math.round((1 - Math.abs(item.normX)) * 100),
                           }}
                         >
-                          <Image
-                            src={item.print.src}
-                            alt={`Feedback ${item.printIndex + 1}`}
-                            fill
-                            sizes="(max-width: 640px) 280px, 420px"
-                            className="object-cover pointer-events-none"
-                            referrerPolicy="no-referrer"
-                          />
-                          {/* 3D Specular Sheen responding to rotation angle */}
                           <div
-                            className="absolute inset-0 pointer-events-none"
+                            className="relative w-full h-full rounded-[16px] overflow-hidden border border-white/20 shadow-[0_18px_44px_rgba(0,0,0,0.88)] pointer-events-none transition-transform duration-200 ease-out"
                             style={{
-                              background: `radial-gradient(circle at ${
-                                50 + tiltY * 1.1
-                              }% ${
-                                50 - tiltX * 1.4
-                              }%, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0.0) 68%)`,
+                              transformStyle: 'preserve-3d',
+                              transform: `rotateY(${tiltY}deg) rotateX(${tiltX}deg)`,
+                              filter: item.blurPx > 0 ? `blur(${item.blurPx}px)` : 'none',
                             }}
-                          />
+                          >
+                            <Image
+                              src={item.print.src}
+                              alt={`Feedback ${item.printIndex + 1}`}
+                              fill
+                              sizes="(max-width: 640px) 280px, 420px"
+                              className="object-cover pointer-events-none"
+                              referrerPolicy="no-referrer"
+                            />
+                            {/* 3D Specular Sheen responding to rotation angle */}
+                            <div
+                              className="absolute inset-0 pointer-events-none"
+                              style={{
+                                background: `radial-gradient(circle at ${
+                                  50 + tiltY * 1.1
+                                }% ${
+                                  50 - tiltX * 1.4
+                                }%, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0.0) 68%)`,
+                              }}
+                            />
+                          </div>
                         </div>
                       );
                     })}
@@ -783,6 +789,56 @@ export default function GalantisHeader({
               </div>
             </div>
           </div>
+
+          {/* MENU ITEM 3: FOTOLINK */}
+          {currentPage !== 'fotolink' && (
+            <div className="w-full border-b border-white/15">
+              <Link
+                href="/fotolink"
+                onClick={() => {
+                  triggerSound('menu-close');
+                  setActiveSection(null);
+                  onToggleMenu();
+                }}
+                data-testid="menu-item-fotolink"
+                tabIndex={menuOpen ? 0 : -1}
+                className="w-full py-3 sm:py-3.5 md:py-4 flex items-center justify-between text-left cursor-pointer group focus:outline-none"
+              >
+                <span
+                  className="text-white/90 group-hover:text-white uppercase tracking-[0.22em] text-[16px] sm:text-[19px] md:text-[23px] lg:text-[25px] font-normal transition-colors"
+                  style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
+                >
+                  FotoLink
+                </span>
+                <ChevronDown className="w-4 h-4 sm:w-5 sm:h-5 md:w-6 md:h-6 text-white/60 group-hover:text-white -rotate-90 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]" />
+              </Link>
+            </div>
+          )}
+
+          {/* MENU ITEM 4: ORÇAMENTO (locked / disabled for now) */}
+          {!isBudgetActive && (
+            <div className="w-full border-b border-white/15">
+              <button
+                type="button"
+                disabled
+                aria-disabled="true"
+                onClick={() => {
+                  void handleSelectBudgetClick;
+                }}
+                data-testid="menu-item-budget"
+                tabIndex={-1}
+                className="w-full py-3 sm:py-3.5 md:py-4 flex items-center justify-between text-left cursor-not-allowed opacity-45 focus:outline-none"
+              >
+                <span
+                  className="text-white/75 uppercase tracking-[0.22em] text-[16px] sm:text-[19px] md:text-[23px] lg:text-[25px] font-normal flex items-center gap-3"
+                  style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
+                >
+                  <span>Orçamento</span>
+                </span>
+                <Lock className="w-4 h-4 sm:w-4.5 sm:h-4.5 md:w-5 md:h-5 text-white/60 stroke-[1.7]" />
+              </button>
+            </div>
+          )}
 
           {/* Always-Visible Two Icon-Only Social Buttons (WhatsApp & Instagram) */}
           <nav

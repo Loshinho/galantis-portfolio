@@ -17,10 +17,17 @@ import {
   createPortfolioLayout,
   createInitialKinematics,
   computeColumnVerticalShift,
+  getColumnPolarity,
   findTileAtPoint,
   stepKinematics,
 } from '@/lib/infinite-grid';
 import { preloadCustomSoundsFromFolder, DEFAULT_SOUND_FILES } from '@/lib/sound-effects';
+import {
+  BudgetCardRect,
+  BudgetPhase,
+  computeBudgetFillPercent,
+  formatBrazilianPhone,
+} from '@/components/BudgetCard';
 
 /**
  * Pass 1 Shaders: Ultra-lightweight Pure-GPU Tile Quad Renderer
@@ -60,14 +67,19 @@ uniform sampler2D uPhotoTex;
 uniform int uHasTexture;
 uniform vec3 uFallbackA;
 uniform vec3 uFallbackB;
+uniform float uTileBrightness;
 
 void main() {
+  vec3 baseCol;
   if (uHasTexture == 1) {
-    fragColor = vec4(texture(uPhotoTex, vTileUv).rgb, 1.0);
+    baseCol = texture(uPhotoTex, vTileUv).rgb;
   } else {
     float t = clamp((vLocalUv.x + vLocalUv.y) * 0.5, 0.0, 1.0);
-    fragColor = vec4(mix(uFallbackA, uFallbackB, t), 1.0);
+    baseCol = mix(uFallbackA, uFallbackB, t);
   }
+  // Subtle dark charcoal (#202020) tile tone when turned off so the grid of off-photos stays visible yet very dark
+  vec3 offCol = vec3(0.125, 0.125, 0.125);
+  fragColor = vec4(mix(offCol, baseCol, uTileBrightness), 1.0);
 }
 `;
 
@@ -95,6 +107,7 @@ uniform sampler2D uTexture;
 uniform float uPadRatio;
 uniform float uPressAmount;
 uniform float uMenuProgress;
+uniform float uBudgetFocus;
 
 vec2 viewportToTextureUV(vec2 p, float padRatio) {
   float scale = 1.0 / (1.0 + 2.0 * padRatio);
@@ -131,6 +144,10 @@ void main() {
   float r2 = dot(p, p);
   float r4 = r2 * r2;
 
+  // Smoothly flatten lens only when zoomed right onto the centered Budget card (restores full curvature on menu open or exit)
+  float focusFlat = uBudgetFocus * (1.0 - uMenuProgress);
+  float sphereFactor = 1.0 - focusFlat;
+
   // More rounded 3D corners at rest, and deep spherical curvature when menu zooms out
   float cornerIso = abs(p.x * p.y);
   float rampStart = mix(0.22, 0.04, uMenuProgress);
@@ -140,18 +157,18 @@ void main() {
     0.88 + 0.12 * cornerIso,
     uMenuProgress
   );
-  float cornerWeight = edgeRamp * cornerMix;
+  float cornerWeight = edgeRamp * cornerMix * sphereFactor;
 
   // Stronger 3D spherical curvature so corners visibly round backward in 3D space
   float sphereK1 = 0.145 + 0.006 * uPressAmount + 0.340 * uMenuProgress;
   float sphereK2 = 0.052 + 0.003 * uPressAmount + 0.135 * uMenuProgress;
-  float barrel = 1.0 + sphereK1 * cornerWeight + sphereK2 * r4 * edgeRamp;
+  float barrel = 1.0 + sphereK1 * cornerWeight + sphereK2 * r4 * edgeRamp * sphereFactor;
 
   vec2 pSpherical = p * barrel;
 
-  // Corner chromatic aberration only during normal portfolio viewing (zero when menu opens)
+  // Corner chromatic aberration only during normal portfolio viewing (zero when menu opens or focused on budget card)
   float caRamp = smoothstep(0.42, 1.88, r2) * (0.45 + 0.55 * smoothstep(0.05, 0.80, cornerIso));
-  float caStrength = (0.0054 + 0.0006 * uPressAmount) * caRamp * (1.0 - uMenuProgress);
+  float caStrength = (0.0054 + 0.0006 * uPressAmount) * caRamp * (1.0 - uMenuProgress) * sphereFactor;
 
   vec2 uvG = viewportToTextureUV(pSpherical, uPadRatio);
 
@@ -169,7 +186,8 @@ void main() {
   // Enhanced 3D spherical corner rounding & peripheral depth falloff
   float superellipse = pow(abs(p.x), 3.2) + pow(abs(p.y), 3.2);
   float cornerMask = 1.0 - smoothstep(mix(1.22, 0.96, uMenuProgress), mix(1.92, 1.52, uMenuProgress), superellipse);
-  float sphereShade = (1.0 - cornerWeight * (0.24 + 0.014 * uPressAmount + 0.38 * uMenuProgress)) * (0.52 + 0.48 * cornerMask);
+  float rawSphereShade = (1.0 - cornerWeight * (0.24 + 0.014 * uPressAmount + 0.38 * uMenuProgress)) * (0.52 + 0.48 * cornerMask);
+  float sphereShade = mix(rawSphereShade, 1.0, focusFlat);
   col *= sphereShade;
 
   fragColor = vec4(col, 1.0);
@@ -179,6 +197,35 @@ void main() {
 const OVERSCAN_PAD_RATIO = 0.34;
 const PROMO_CANVAS_W = 540;
 const PROMO_CANVAS_H = 810; // Exact 2:3 vertical proportion (540 / 810 = 2 / 3)
+const BUDGET_CANVAS_W = 720;
+const BUDGET_CANVAS_H = 1080; // Exact 2:3 vertical proportion matching grid photos
+const BLACKOUT_DURATION_SEC = 2.0;
+const BUDGET_ARRIVE_DURATION_SEC = 1.5;
+const BUDGET_EXIT_DURATION_SEC = 1.2;
+const RELIGHT_DURATION_SEC = 2.0;
+
+function tileRandomHash(
+  colIndex: number,
+  itemIndex: number,
+  wrapX: number,
+  wrapY: number,
+  seed: number
+): number {
+  let h =
+    Math.imul(colIndex + 37, 374761393) ^
+    Math.imul(itemIndex + 91, 668265263) ^
+    Math.imul(wrapX + 131, 2147483647) ^
+    Math.imul(wrapY + 197, 1274126177) ^
+    Math.imul(seed, 1597334677);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h = h ^ (h >>> 16);
+  return (h >>> 0) / 4294967296;
+}
+
+function smoothstep01(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+}
 
 function hexToRgbNormalized(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -322,17 +369,168 @@ function renderPromoFrameToCanvas(
   ctx.restore();
 }
 
+/**
+ * Renders a crisp 2:3 WebGL texture representation of the white "Dados" Budget Card
+ * so it curves natively along the WebGL spherical grid during entrance, menu zoom-out, and exit.
+ */
+function renderBudgetCardToCanvas(
+  ctx: CanvasRenderingContext2D,
+  firstName: string,
+  phoneDigits: string
+) {
+  const W = BUDGET_CANVAS_W;
+  const H = BUDGET_CANVAS_H;
+
+  ctx.clearRect(0, 0, W, H);
+  // Pure black outside the rounded corners to match the grid gaps seamlessly
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, W, H);
+
+  drawRoundedRectPath(ctx, 0, 0, W, H, 28);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+
+  const formattedPhone = formatBrazilianPhone(phoneDigits);
+  const hasStartedInput = firstName.length > 0 || phoneDigits.length > 0;
+  const fillPercent = computeBudgetFillPercent(firstName, phoneDigits);
+
+  const padX = 56;
+  const fieldW = W - padX * 2;
+  const fieldH = 82;
+  const fieldRadius = 24;
+  const labelH = 26;
+  const fieldGap = 34;
+  const titleH = 66;
+  const titleGap = 46;
+
+  const contentH =
+    titleH +
+    titleGap +
+    (labelH + fieldH) +
+    fieldGap +
+    (labelH + fieldH) +
+    (hasStartedInput ? fieldGap + fieldH : 0);
+
+  let y = (H - contentH) * 0.5;
+
+  ctx.save();
+  // Title: "Dados"
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '500 58px Georgia, serif';
+  ctx.fillStyle = '#0a0a0a';
+  ctx.fillText('Dados', W * 0.5, y + titleH * 0.5);
+  y += titleH + titleGap;
+
+  // Helper to draw a labeled input field
+  const drawField = (label: string, value: string, placeholder: string) => {
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = '500 18px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = '#737373';
+    ctx.fillText(label, padX + 6, y + 16);
+    y += labelH;
+
+    drawRoundedRectPath(ctx, padX, y, fieldW, fieldH, fieldRadius);
+    ctx.fillStyle = '#f5f5f5';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#e5e5e5';
+    ctx.stroke();
+
+    ctx.textBaseline = 'middle';
+    ctx.font = '400 26px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = value ? '#0a0a0a' : '#a3a3a3';
+    ctx.fillText(value || placeholder, padX + 26, y + fieldH * 0.5 + 1);
+    y += fieldH;
+  };
+
+  drawField('PRIMEIRO NOME', firstName, 'Ex: Maria');
+  y += fieldGap;
+  drawField('TELEFONE / WHATSAPP', formattedPhone, '( 31 ) 9 9000-0000');
+
+  if (hasStartedInput) {
+    y += fieldGap;
+    ctx.save();
+    drawRoundedRectPath(ctx, padX, y, fieldW, fieldH, fieldRadius);
+    ctx.fillStyle = '#f5f5f5';
+    ctx.fill();
+    ctx.clip();
+
+    if (fillPercent > 0) {
+      const fillW = (fieldW * fillPercent) / 100;
+      const grad = ctx.createLinearGradient(0, y, 0, y + fieldH);
+      grad.addColorStop(0, '#2b2b31');
+      grad.addColorStop(0.35, '#0e0e11');
+      grad.addColorStop(0.75, '#040405');
+      grad.addColorStop(1, '#19191f');
+      ctx.fillStyle = grad;
+      ctx.fillRect(padX, y, fillW, fieldH);
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '500 22px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = '#a3a3a3';
+    ctx.fillText('AVANÇAR  →', W * 0.5, y + fieldH * 0.5 + 1);
+
+    if (fillPercent > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padX, y, (fieldW * fillPercent) / 100, fieldH);
+      ctx.clip();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('AVANÇAR  →', W * 0.5, y + fieldH * 0.5 + 1);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    drawRoundedRectPath(ctx, padX, y, fieldW, fieldH, fieldRadius);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = fillPercent >= 100 ? '#000000' : '#e5e5e5';
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 interface InfinitePortfolioCanvasProps {
   menuOpen?: boolean;
+  budgetPhase?: BudgetPhase;
+  budgetFirstName?: string;
+  budgetPhoneDigits?: string;
+  onBlackoutComplete?: () => void;
+  onBudgetExitComplete?: () => void;
+  onRelightComplete?: () => void;
+  onBudgetCardRectChange?: (rect: BudgetCardRect) => void;
 }
 
 export default function InfinitePortfolioCanvas({
   menuOpen = false,
+  budgetPhase = 'idle',
+  budgetFirstName = '',
+  budgetPhoneDigits = '',
+  onBlackoutComplete,
+  onBudgetExitComplete,
+  onRelightComplete,
+  onBudgetCardRectChange,
 }: InfinitePortfolioCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const reservarLinkRef = useRef<HTMLAnchorElement | null>(null);
   const setMenuOpenRef = useRef<((open: boolean) => void) | null>(null);
+  const setBudgetPhaseRef = useRef<((phase: BudgetPhase) => void) | null>(null);
+  const updateBudgetTextureRef = useRef<((name: string, phone: string) => void) | null>(null);
+  const onBlackoutCompleteRef = useRef(onBlackoutComplete);
+  const onBudgetExitCompleteRef = useRef(onBudgetExitComplete);
+  const onRelightCompleteRef = useRef(onRelightComplete);
+  const onBudgetCardRectChangeRef = useRef(onBudgetCardRectChange);
+  const budgetFormRef = useRef({ firstName: budgetFirstName, phoneDigits: budgetPhoneDigits });
+  onBlackoutCompleteRef.current = onBlackoutComplete;
+  onBudgetExitCompleteRef.current = onBudgetExitComplete;
+  onRelightCompleteRef.current = onRelightComplete;
+  onBudgetCardRectChangeRef.current = onBudgetCardRectChange;
+  budgetFormRef.current = { firstName: budgetFirstName, phoneDigits: budgetPhoneDigits };
 
   const [loadProgress, setLoadProgress] = useState(0);
   const [introDone, setIntroDone] = useState(false);
@@ -350,6 +548,18 @@ export default function InfinitePortfolioCanvas({
       setMenuOpenRef.current(menuOpen);
     }
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (setBudgetPhaseRef.current) {
+      setBudgetPhaseRef.current(budgetPhase);
+    }
+  }, [budgetPhase]);
+
+  useEffect(() => {
+    if (updateBudgetTextureRef.current) {
+      updateBudgetTextureRef.current(budgetFirstName, budgetPhoneDigits);
+    }
+  }, [budgetFirstName, budgetPhoneDigits]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -421,22 +631,30 @@ export default function InfinitePortfolioCanvas({
     let uHasTextureLoc: WebGLUniformLocation | null = null;
     let uFallbackALoc: WebGLUniformLocation | null = null;
     let uFallbackBLoc: WebGLUniformLocation | null = null;
+    let uTileBrightnessLoc: WebGLUniformLocation | null = null;
 
     let postProgram: WebGLProgram | null = null;
     let postVao: WebGLVertexArrayObject | null = null;
     let uPadRatioLoc: WebGLUniformLocation | null = null;
     let uPressAmountLoc: WebGLUniformLocation | null = null;
     let uMenuProgressLoc: WebGLUniformLocation | null = null;
+    let uBudgetFocusLoc: WebGLUniformLocation | null = null;
 
     let fbo: WebGLFramebuffer | null = null;
     let fboTexture: WebGLTexture | null = null;
     let dummyTex: WebGLTexture | null = null;
     let promoTex: WebGLTexture | null = null;
+    let budgetTex: WebGLTexture | null = null;
 
     const promoCanvas = document.createElement('canvas');
     promoCanvas.width = PROMO_CANVAS_W;
     promoCanvas.height = PROMO_CANVAS_H;
     const promoCtx = promoCanvas.getContext('2d');
+
+    const budgetCanvas = document.createElement('canvas');
+    budgetCanvas.width = BUDGET_CANVAS_W;
+    budgetCanvas.height = BUDGET_CANVAS_H;
+    const budgetCtx = budgetCanvas.getContext('2d');
 
     if (gl) {
       tileProgram = compileProgram(gl, TILE_VERTEX_SHADER, TILE_FRAGMENT_SHADER);
@@ -447,6 +665,7 @@ export default function InfinitePortfolioCanvas({
         uHasTextureLoc = gl.getUniformLocation(tileProgram, 'uHasTexture');
         uFallbackALoc = gl.getUniformLocation(tileProgram, 'uFallbackA');
         uFallbackBLoc = gl.getUniformLocation(tileProgram, 'uFallbackB');
+        uTileBrightnessLoc = gl.getUniformLocation(tileProgram, 'uTileBrightness');
 
         const vao = gl.createVertexArray();
         gl.bindVertexArray(vao);
@@ -468,6 +687,7 @@ export default function InfinitePortfolioCanvas({
         uPadRatioLoc = gl.getUniformLocation(postProgram, 'uPadRatio');
         uPressAmountLoc = gl.getUniformLocation(postProgram, 'uPressAmount');
         uMenuProgressLoc = gl.getUniformLocation(postProgram, 'uMenuProgress');
+        uBudgetFocusLoc = gl.getUniformLocation(postProgram, 'uBudgetFocus');
 
         const vao = gl.createVertexArray();
         gl.bindVertexArray(vao);
@@ -505,6 +725,13 @@ export default function InfinitePortfolioCanvas({
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
+      budgetTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, budgetTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
       fbo = gl.createFramebuffer();
       fboTexture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, fboTexture);
@@ -526,6 +753,53 @@ export default function InfinitePortfolioCanvas({
     const state: KinematicsState = createInitialKinematics(layout);
     state.zoomScale = 0.84;
     state.tileScale = 0.96;
+
+    interface BudgetTileRef {
+      colIndex: number;
+      itemIndex: number;
+      wrapX: number;
+      wrapY: number;
+    }
+
+    const budgetAnim = {
+      phase: 'idle' as BudgetPhase,
+      elapsed: 0,
+      seed: Math.floor(Math.random() * 1000000) + 1,
+      callbackFired: false,
+      targetTile: null as BudgetTileRef | null,
+      startPanX: 0,
+      startPanY: 0,
+      startZoom: 1,
+      startColumnShift: 0,
+      goalPanX: 0,
+      goalPanY: 0,
+      goalZoom: 1.25,
+      exitStartPanX: 0,
+      exitStartPanY: 0,
+      exitStartZoom: 1,
+      exitStartFocus: 0,
+      exitGoalPanX: 0,
+      exitGoalPanY: 0,
+      focus: 0,
+    };
+
+    const lastSentBudgetRect: BudgetCardRect = {
+      left: 0,
+      top: 0,
+      width: 0,
+      height: 0,
+      visible: false,
+    };
+
+    const uploadBudgetTexture = (firstName: string, phoneDigits: string) => {
+      if (!budgetCtx || !gl || !budgetTex) return;
+      renderBudgetCardToCanvas(budgetCtx, firstName, phoneDigits);
+      gl.bindTexture(gl.TEXTURE_2D, budgetTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, budgetCanvas);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    };
+
+    uploadBudgetTexture(budgetFormRef.current.firstName, budgetFormRef.current.phoneDigits);
 
     const photoGpuMap = new Map<
       string,
@@ -635,7 +909,7 @@ export default function InfinitePortfolioCanvas({
         }
       }
 
-      if (!bestRect || state.menuOpen) {
+      if (!bestRect || state.menuOpen || budgetAnim.phase !== 'idle') {
         setPromoButtonRect((prev) => (prev.visible ? { ...prev, visible: false } : prev));
         return;
       }
@@ -729,6 +1003,187 @@ export default function InfinitePortfolioCanvas({
         state.targetPanX = (state.targetPanX / prevPeriodW) * layout.totalPeriodWidth;
         state.targetPanY = (state.targetPanY / prevPeriodH) * layout.totalPeriodHeight;
       }
+
+      if (budgetAnim.phase === 'active' && budgetAnim.targetTile) {
+        const goal = computeBudgetTileGoal(budgetAnim.targetTile);
+        budgetAnim.goalPanX = goal.goalPanX;
+        budgetAnim.goalPanY = goal.goalPanY;
+        budgetAnim.goalZoom = goal.goalZoom;
+        if (budgetAnim.elapsed >= BUDGET_ARRIVE_DURATION_SEC) {
+          state.panX = goal.goalPanX;
+          state.panY = goal.goalPanY;
+          state.targetPanX = goal.goalPanX;
+          state.targetPanY = goal.goalPanY;
+          if (!state.menuOpen) {
+            state.zoomScale = goal.goalZoom;
+          }
+        }
+        syncBudgetCardOverlayRect(
+          budgetAnim.elapsed >= BUDGET_ARRIVE_DURATION_SEC * 0.88 && !state.menuOpen
+        );
+      }
+    };
+
+    const computeBudgetTileGoal = (tile: BudgetTileRef) => {
+      const col = layout.columns[tile.colIndex] || layout.columns[0];
+      const item = col.items[tile.itemIndex] || col.items[0];
+
+      const isCompact = viewportW < 640;
+      const topSafe = isCompact ? 104 : 136;
+      const bottomSafe = isCompact ? 24 : 36;
+      const maxCardW = isCompact ? viewportW - 32 : Math.min(440, viewportW - 64);
+      const maxCardH = Math.max(360, viewportH - topSafe - bottomSafe);
+
+      const desiredZoomByW = maxCardW / col.width;
+      const desiredZoomByH = maxCardH / item.height;
+      const goalZoom = Math.max(1.12, Math.min(1.85, desiredZoomByW, desiredZoomByH));
+
+      const finalCardH = item.height * goalZoom;
+      const minCenterY = topSafe + finalCardH * 0.5;
+      const maxCenterY = viewportH - bottomSafe - finalCardH * 0.5;
+      const targetCenterY = Math.max(viewportH * 0.5, Math.min(maxCenterY, minCenterY));
+
+      const goalPanX =
+        viewportW * 0.5 - (tile.wrapX * layout.totalPeriodWidth + col.xOffset + col.width * 0.5);
+
+      const desiredRawCenterY =
+        viewportH * 0.5 + (targetCenterY - viewportH * 0.5) / goalZoom;
+      const polarity = getColumnPolarity(col.colIndex);
+      const deltaX = goalPanX - layout.initialPanX;
+      const baseY =
+        tile.wrapY * layout.totalPeriodHeight +
+        item.yOffset +
+        item.height * 0.5 +
+        col.verticalOffset +
+        polarity * (deltaX * 0.065 - layout.initialPanY * 0.042);
+      const goalPanY = (desiredRawCenterY - baseY) / (1 + polarity * 0.042);
+
+      return { goalPanX, goalPanY, goalZoom };
+    };
+
+    const pickRightOffscreenBudgetTile = (): BudgetTileRef => {
+      const { totalPeriodWidth, totalPeriodHeight, columns, initialPanX, initialPanY } = layout;
+      const rightEdgeMinX = viewportW + 28;
+      const rightEdgeMaxX = viewportW + Math.max(totalPeriodWidth, viewportW * 1.4);
+      const baseWrapX = Math.floor((rightEdgeMinX - state.panX) / totalPeriodWidth);
+
+      let bestTile: BudgetTileRef | null = null;
+      let bestScore = Infinity;
+
+      for (let wrapX = baseWrapX - 1; wrapX <= baseWrapX + 2; wrapX++) {
+        const periodBaseX = wrapX * totalPeriodWidth;
+        for (let c = 0; c < columns.length; c++) {
+          const col = columns[c];
+          const screenX = periodBaseX + col.xOffset + state.panX;
+          if (screenX < rightEdgeMinX || screenX > rightEdgeMaxX) {
+            continue;
+          }
+
+          const alternatingShiftY = computeColumnVerticalShift(
+            col.colIndex,
+            state.panX,
+            state.panY,
+            state.columnShiftOffset,
+            initialPanX,
+            initialPanY
+          );
+          const colPanY = state.panY + col.verticalOffset + alternatingShiftY;
+          const centerWrapY = Math.floor((viewportH * 0.5 - colPanY) / totalPeriodHeight);
+
+          for (let wrapY = centerWrapY - 1; wrapY <= centerWrapY + 1; wrapY++) {
+            const periodBaseY = wrapY * totalPeriodHeight;
+            for (let i = 0; i < col.items.length; i++) {
+              const item = col.items[i];
+              // Prefer vertical 2:3 tile just like the Christmas Promo frame
+              if (item.height < col.width * 1.2) continue;
+
+              const tileCenterY = periodBaseY + item.yOffset + colPanY + item.height * 0.5;
+              const score =
+                (screenX - rightEdgeMinX) * 1.0 + Math.abs(tileCenterY - viewportH * 0.5) * 1.15;
+              if (score < bestScore) {
+                bestScore = score;
+                bestTile = {
+                  colIndex: col.colIndex,
+                  itemIndex: item.itemIndex,
+                  wrapX,
+                  wrapY,
+                };
+              }
+            }
+          }
+        }
+      }
+
+      return (
+        bestTile || {
+          colIndex: 0,
+          itemIndex: 0,
+          wrapX: baseWrapX + 1,
+          wrapY: 0,
+        }
+      );
+    };
+
+    const syncBudgetCardOverlayRect = (visible: boolean) => {
+      const cb = onBudgetCardRectChangeRef.current;
+      if (!cb) return;
+
+      if (!visible || !budgetAnim.targetTile) {
+        if (lastSentBudgetRect.visible) {
+          lastSentBudgetRect.visible = false;
+          cb({ ...lastSentBudgetRect });
+        }
+        return;
+      }
+
+      const tile = budgetAnim.targetTile;
+      const col = layout.columns[tile.colIndex];
+      const item = col?.items[tile.itemIndex];
+      if (!col || !item) return;
+
+      const cx = viewportW * 0.5;
+      const cy = viewportH * 0.5;
+      const zoom = state.zoomScale;
+      const screenX = tile.wrapX * layout.totalPeriodWidth + col.xOffset + state.panX;
+      const alternatingShiftY = computeColumnVerticalShift(
+        col.colIndex,
+        state.panX,
+        state.panY,
+        state.columnShiftOffset,
+        layout.initialPanX,
+        layout.initialPanY
+      );
+      const screenY =
+        tile.wrapY * layout.totalPeriodHeight +
+        item.yOffset +
+        state.panY +
+        col.verticalOffset +
+        alternatingShiftY;
+
+      const rawW = col.width * state.tileScale;
+      const rawH = item.height * state.tileScale;
+      const rawX = screenX + (col.width - rawW) * 0.5;
+      const rawY = screenY + (item.height - rawH) * 0.5;
+
+      const nextLeft = Math.round(cx + (rawX - cx) * zoom);
+      const nextTop = Math.round(cy + (rawY - cy) * zoom);
+      const nextWidth = Math.round(rawW * zoom);
+      const nextHeight = Math.round(rawH * zoom);
+
+      if (
+        !lastSentBudgetRect.visible ||
+        Math.abs(lastSentBudgetRect.left - nextLeft) >= 1 ||
+        Math.abs(lastSentBudgetRect.top - nextTop) >= 1 ||
+        Math.abs(lastSentBudgetRect.width - nextWidth) >= 1 ||
+        Math.abs(lastSentBudgetRect.height - nextHeight) >= 1
+      ) {
+        lastSentBudgetRect.left = nextLeft;
+        lastSentBudgetRect.top = nextTop;
+        lastSentBudgetRect.width = nextWidth;
+        lastSentBudgetRect.height = nextHeight;
+        lastSentBudgetRect.visible = true;
+        cb({ ...lastSentBudgetRect });
+      }
     };
 
     syncDimensions();
@@ -748,9 +1203,10 @@ export default function InfinitePortfolioCanvas({
       const zoom = state.zoomScale;
 
       const overscanRatio = OVERSCAN_PAD_RATIO + 0.16;
-      const safeZoom = Math.max(0.60, Math.min(1.25, zoom || 1.0));
-      const marginX = viewportW * overscanRatio + viewportW * (1 / safeZoom - 1) * 0.72;
-      const marginY = viewportH * overscanRatio + viewportH * (1 / safeZoom - 1) * 0.72;
+      const safeZoom = Math.max(0.60, Math.min(2.2, zoom || 1.0));
+      const zoomExtraMargin = Math.max(0, (1 / safeZoom - 1) * 0.72);
+      const marginX = viewportW * overscanRatio + viewportW * zoomExtraMargin;
+      const marginY = viewportH * overscanRatio + viewportH * zoomExtraMargin;
 
       const minScreenX = -marginX;
       const maxScreenX = viewportW + marginX;
@@ -761,10 +1217,22 @@ export default function InfinitePortfolioCanvas({
       const startWrapX = Math.floor((minScreenX - state.panX) / totalPeriodWidth);
       const endWrapX = Math.floor((maxScreenX - state.panX) / totalPeriodWidth);
 
+      // Compute background clear shade (pure black gaps during budget so #202020 off-tiles stand out clearly)
+      let bgShade = 0.0196;
+      if (budgetAnim.phase === 'entering') {
+        const bgFade = smoothstep01((budgetAnim.elapsed - 1.2) / 0.8);
+        bgShade = 0.0196 * (1.0 - bgFade);
+      } else if (budgetAnim.phase === 'active' || budgetAnim.phase === 'exiting') {
+        bgShade = 0.0;
+      } else if (budgetAnim.phase === 'relighting') {
+        const bgFade = smoothstep01(budgetAnim.elapsed / 1.0);
+        bgShade = 0.0196 * bgFade;
+      }
+
       // PASS 1: Render visible tiles directly on GPU into Framebuffer
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.viewport(0, 0, fboWidth, fboHeight);
-      gl.clearColor(0.0196, 0.0196, 0.0196, 1.0);
+      gl.clearColor(bgShade, bgShade, bgShade, 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT);
 
       gl.useProgram(tileProgram);
@@ -773,6 +1241,10 @@ export default function InfinitePortfolioCanvas({
 
       const innerZoom = 1.0 + (1.0 - state.pressAmount) * 0.008;
       let lastBoundTex: WebGLTexture | null = null;
+      const budgetTarget =
+        budgetAnim.phase === 'active' || budgetAnim.phase === 'exiting'
+          ? budgetAnim.targetTile
+          : null;
 
       for (let wrapX = startWrapX; wrapX <= endWrapX; wrapX++) {
         const periodBaseX = wrapX * totalPeriodWidth;
@@ -806,6 +1278,43 @@ export default function InfinitePortfolioCanvas({
                 continue;
               }
 
+              const isBudgetCardTile =
+                budgetTarget !== null &&
+                col.colIndex === budgetTarget.colIndex &&
+                item.itemIndex === budgetTarget.itemIndex &&
+                wrapX === budgetTarget.wrapX &&
+                wrapY === budgetTarget.wrapY;
+
+              // Compute per-tile random blackout / relight brightness
+              let tileBrightness = 1.0;
+              if (isBudgetCardTile) {
+                tileBrightness = 1.0;
+              } else if (budgetAnim.phase === 'entering') {
+                const r = tileRandomHash(
+                  col.colIndex,
+                  item.itemIndex,
+                  wrapX,
+                  wrapY,
+                  budgetAnim.seed
+                );
+                const tOff = 0.08 + r * 1.74;
+                const fadeDur = 0.16;
+                tileBrightness = 1.0 - smoothstep01((budgetAnim.elapsed - tOff) / fadeDur);
+              } else if (budgetAnim.phase === 'active' || budgetAnim.phase === 'exiting') {
+                tileBrightness = 0.0;
+              } else if (budgetAnim.phase === 'relighting') {
+                const r = tileRandomHash(
+                  col.colIndex,
+                  item.itemIndex,
+                  wrapX,
+                  wrapY,
+                  budgetAnim.seed
+                );
+                const tOn = 0.08 + r * 1.66;
+                const fadeDur = 0.22;
+                tileBrightness = smoothstep01((budgetAnim.elapsed - tOn) / fadeDur);
+              }
+
               const perTileScale = state.tileScale;
               const rawW = col.width * perTileScale;
               const rawH = item.height * perTileScale;
@@ -818,39 +1327,50 @@ export default function InfinitePortfolioCanvas({
               const drawH = rawH * zoom;
 
               gl.uniform4f(uRectLoc, drawX, drawY, drawW, drawH);
+              gl.uniform1f(uTileBrightnessLoc, tileBrightness);
 
-              const gpuEntry = photoGpuMap.get(item.photo.src);
-              if (gpuEntry && gpuEntry.tex) {
-                const [u0, v0, uw, vh] = item.photo.isPromoFrame
-                  ? [0, 0, 1, 1]
-                  : computeCoverUvRect(
-                      gpuEntry.width,
-                      gpuEntry.height,
-                      drawW,
-                      drawH,
-                      innerZoom
-                    );
-                gl.uniform4f(uUvRectLoc, u0, v0, uw, vh);
+              if (isBudgetCardTile && budgetTex) {
+                gl.uniform4f(uUvRectLoc, 0, 0, 1, 1);
                 gl.uniform1i(uHasTextureLoc, 1);
-                if (lastBoundTex !== gpuEntry.tex) {
+                if (lastBoundTex !== budgetTex) {
                   gl.activeTexture(gl.TEXTURE0);
-                  gl.bindTexture(gl.TEXTURE_2D, gpuEntry.tex);
-                  lastBoundTex = gpuEntry.tex;
+                  gl.bindTexture(gl.TEXTURE_2D, budgetTex);
+                  lastBoundTex = budgetTex;
                 }
               } else {
-                gl.uniform4f(uUvRectLoc, 0, 0, 1, 1);
-                gl.uniform1i(uHasTextureLoc, 0);
-                if (lastBoundTex !== dummyTex) {
-                  gl.activeTexture(gl.TEXTURE0);
-                  gl.bindTexture(gl.TEXTURE_2D, dummyTex);
-                  lastBoundTex = dummyTex;
+                const gpuEntry = photoGpuMap.get(item.photo.src);
+                if (gpuEntry && gpuEntry.tex) {
+                  const [u0, v0, uw, vh] = item.photo.isPromoFrame
+                    ? [0, 0, 1, 1]
+                    : computeCoverUvRect(
+                        gpuEntry.width,
+                        gpuEntry.height,
+                        drawW,
+                        drawH,
+                        innerZoom
+                      );
+                  gl.uniform4f(uUvRectLoc, u0, v0, uw, vh);
+                  gl.uniform1i(uHasTextureLoc, 1);
+                  if (lastBoundTex !== gpuEntry.tex) {
+                    gl.activeTexture(gl.TEXTURE0);
+                    gl.bindTexture(gl.TEXTURE_2D, gpuEntry.tex);
+                    lastBoundTex = gpuEntry.tex;
+                  }
+                } else {
+                  gl.uniform4f(uUvRectLoc, 0, 0, 1, 1);
+                  gl.uniform1i(uHasTextureLoc, 0);
+                  if (lastBoundTex !== dummyTex) {
+                    gl.activeTexture(gl.TEXTURE0);
+                    gl.bindTexture(gl.TEXTURE_2D, dummyTex);
+                    lastBoundTex = dummyTex;
+                  }
+                  const fb = fallbackRgbMap.get(item.photo.src) || {
+                    a: [0.2, 0.2, 0.2],
+                    b: [0.08, 0.08, 0.08],
+                  };
+                  gl.uniform3f(uFallbackALoc, fb.a[0], fb.a[1], fb.a[2]);
+                  gl.uniform3f(uFallbackBLoc, fb.b[0], fb.b[1], fb.b[2]);
                 }
-                const fb = fallbackRgbMap.get(item.photo.src) || {
-                  a: [0.2, 0.2, 0.2],
-                  b: [0.08, 0.08, 0.08],
-                };
-                gl.uniform3f(uFallbackALoc, fb.a[0], fb.a[1], fb.a[2]);
-                gl.uniform3f(uFallbackBLoc, fb.b[0], fb.b[1], fb.b[2]);
               }
 
               gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -862,7 +1382,7 @@ export default function InfinitePortfolioCanvas({
       // PASS 2: Render GPU Framebuffer to Screen with More Rounded 3D Spherical Corners & Menu Blur
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, displayCanvas.width, displayCanvas.height);
-      gl.clearColor(0.0196, 0.0196, 0.0196, 1.0);
+      gl.clearColor(bgShade, bgShade, bgShade, 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(postProgram);
       gl.bindVertexArray(postVao);
@@ -873,6 +1393,7 @@ export default function InfinitePortfolioCanvas({
       gl.uniform1f(uPadRatioLoc, OVERSCAN_PAD_RATIO);
       gl.uniform1f(uPressAmountLoc, state.pressAmount);
       gl.uniform1f(uMenuProgressLoc, state.menuProgress);
+      gl.uniform1f(uBudgetFocusLoc, budgetAnim.focus);
 
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       gl.bindTexture(gl.TEXTURE_2D, null);
@@ -912,7 +1433,140 @@ export default function InfinitePortfolioCanvas({
       const dt = Math.min(0.12, Math.max(0.004, (now - lastTickTime) / 1000));
       lastTickTime = now;
 
-      const stillMoving = stepKinematics(state, dt);
+      let stillMoving = false;
+
+      if (budgetAnim.phase === 'entering') {
+        budgetAnim.elapsed += dt;
+        // Gently spin the globe autonomously from right to left while tiles turn off randomly
+        const spinRamp = smoothstep01(budgetAnim.elapsed / 0.65);
+        state.isDragging = false;
+        state.isPressed = false;
+        state.vx = -108 * spinRamp;
+        state.vy = -24 * spinRamp;
+        budgetAnim.focus = 0;
+
+        stillMoving = stepKinematics(state, dt) || true;
+
+        if (budgetAnim.elapsed >= BLACKOUT_DURATION_SEC && !budgetAnim.callbackFired) {
+          budgetAnim.callbackFired = true;
+          onBlackoutCompleteRef.current?.();
+        }
+      } else if (budgetAnim.phase === 'active') {
+        // Smooth menuProgress transition while on Budget page
+        const targetMenu = state.menuOpen ? 1.0 : 0.0;
+        const menuAlpha = 1 - Math.exp(-5.0 * dt);
+        state.menuProgress += (targetMenu - state.menuProgress) * menuAlpha;
+        if (Math.abs(targetMenu - state.menuProgress) < 0.0008) {
+          state.menuProgress = targetMenu;
+        }
+
+        // Pan smoothly right-to-center (accelerated entry, smooth deceleration to center over 1.5s) + Zoom in
+        budgetAnim.elapsed = Math.min(BUDGET_ARRIVE_DURATION_SEC, budgetAnim.elapsed + dt);
+        const t = budgetAnim.elapsed / BUDGET_ARRIVE_DURATION_SEC;
+        const panEase = 1 - Math.pow(1 - t, 3.6);
+        const zoomEase = smoothstep01((t - 0.08) / 0.92);
+
+        state.panX = budgetAnim.startPanX + (budgetAnim.goalPanX - budgetAnim.startPanX) * panEase;
+        state.panY = budgetAnim.startPanY + (budgetAnim.goalPanY - budgetAnim.startPanY) * panEase;
+        state.targetPanX = state.panX;
+        state.targetPanY = state.panY;
+        state.vx = 0;
+        state.vy = 0;
+        state.columnShiftOffset = budgetAnim.startColumnShift * (1 - panEase);
+
+        const baseZoom =
+          budgetAnim.startZoom + (budgetAnim.goalZoom - budgetAnim.startZoom) * zoomEase;
+        const targetZoom = baseZoom * (1.0 - state.menuProgress) + 0.72 * state.menuProgress;
+        const targetTileScale = 1.0 - 0.028 * state.menuProgress;
+        const zoomAlpha = 1 - Math.exp(-7.0 * dt);
+
+        if (t < 1 && !state.menuOpen && state.menuProgress < 0.01) {
+          state.zoomScale = baseZoom;
+        } else {
+          state.zoomScale += (targetZoom - state.zoomScale) * zoomAlpha;
+          if (Math.abs(targetZoom - state.zoomScale) < 0.0004) {
+            state.zoomScale = targetZoom;
+          }
+        }
+
+        state.tileScale += (targetTileScale - state.tileScale) * zoomAlpha;
+        if (Math.abs(targetTileScale - state.tileScale) < 0.0004) {
+          state.tileScale = targetTileScale;
+        }
+
+        budgetAnim.focus = smoothstep01((t - 0.56) / 0.44);
+
+        const overlayReady =
+          t >= 0.9 && !state.menuOpen && state.menuProgress < 0.02 && Math.abs(targetZoom - state.zoomScale) < 0.015;
+        syncBudgetCardOverlayRect(overlayReady);
+
+        stillMoving =
+          t < 1 ||
+          Math.abs(targetMenu - state.menuProgress) > 0.0008 ||
+          Math.abs(targetZoom - state.zoomScale) > 0.0004 ||
+          Math.abs(targetTileScale - state.tileScale) > 0.0004;
+      } else if (budgetAnim.phase === 'exiting') {
+        budgetAnim.elapsed += dt;
+        const t = Math.min(1, budgetAnim.elapsed / BUDGET_EXIT_DURATION_SEC);
+
+        // Close menu progress cleanly if coming from menu
+        const menuAlpha = 1 - Math.exp(-6.0 * dt);
+        state.menuProgress *= 1 - menuAlpha;
+        if (state.menuProgress < 0.001) state.menuProgress = 0;
+
+        // Smoothly accelerate the white card off-screen to the left around the sphere while zooming back to 1.0
+        const panEase = Math.pow(t, 2.05);
+        const zoomEase = smoothstep01(t / 0.75);
+
+        state.panX =
+          budgetAnim.exitStartPanX +
+          (budgetAnim.exitGoalPanX - budgetAnim.exitStartPanX) * panEase;
+        state.panY =
+          budgetAnim.exitStartPanY +
+          (budgetAnim.exitGoalPanY - budgetAnim.exitStartPanY) * panEase;
+        state.targetPanX = state.panX;
+        state.targetPanY = state.panY;
+        state.vx = 0;
+        state.vy = 0;
+        state.zoomScale = budgetAnim.exitStartZoom + (1.0 - budgetAnim.exitStartZoom) * zoomEase;
+        state.tileScale += (1.0 - state.tileScale) * (1 - Math.exp(-7.0 * dt));
+        // Restore full spherical curvature early so the card curves around the left edge of the sphere
+        budgetAnim.focus = budgetAnim.exitStartFocus * (1.0 - smoothstep01(t / 0.42));
+
+        syncBudgetCardOverlayRect(false);
+        stillMoving = true;
+
+        if (t >= 1 && !budgetAnim.callbackFired) {
+          budgetAnim.callbackFired = true;
+          budgetAnim.targetTile = null;
+          budgetAnim.focus = 0;
+          state.vx = -96;
+          state.vy = -18;
+          onBudgetExitCompleteRef.current?.();
+        }
+      } else if (budgetAnim.phase === 'relighting') {
+        budgetAnim.elapsed += dt;
+        // Gently keep spinning while tiles light back up randomly
+        const spinEase = 1.0 - smoothstep01((budgetAnim.elapsed - 1.35) / 0.65) * 0.45;
+        state.isDragging = false;
+        state.isPressed = false;
+        state.vx = -82 * spinEase;
+        state.vy = -18 * spinEase;
+        budgetAnim.focus = 0;
+        syncBudgetCardOverlayRect(false);
+
+        stillMoving = stepKinematics(state, dt) || true;
+
+        if (budgetAnim.elapsed >= RELIGHT_DURATION_SEC && !budgetAnim.callbackFired) {
+          budgetAnim.callbackFired = true;
+          onRelightCompleteRef.current?.();
+        }
+      } else {
+        budgetAnim.focus = 0;
+        syncBudgetCardOverlayRect(false);
+        stillMoving = stepKinematics(state, dt);
+      }
+
       renderFrame();
 
       if (!stillMoving || isSoftwareGl) {
@@ -945,7 +1599,7 @@ export default function InfinitePortfolioCanvas({
 
     // Lightweight billboard ticker: switches notice text every 6.5s without per-frame animation
     const billboardInterval = window.setInterval(() => {
-      if (state.isDragging || state.menuOpen) return;
+      if (state.isDragging || state.menuOpen || budgetAnim.phase !== 'idle') return;
       const changed = updatePromoTexture();
       if (changed && !loopRunning) {
         renderFrame();
@@ -954,6 +1608,82 @@ export default function InfinitePortfolioCanvas({
 
     setMenuOpenRef.current = (open: boolean) => {
       state.menuOpen = open;
+      if (open) {
+        syncBudgetCardOverlayRect(false);
+      }
+      syncDomAttributes();
+      requestRender();
+    };
+
+    updateBudgetTextureRef.current = (name: string, phone: string) => {
+      uploadBudgetTexture(name, phone);
+      if (budgetAnim.phase === 'active' || budgetAnim.phase === 'exiting') {
+        requestRender();
+      }
+    };
+
+    setBudgetPhaseRef.current = (nextPhase: BudgetPhase) => {
+      if (budgetAnim.phase === nextPhase) return;
+      budgetAnim.phase = nextPhase;
+      budgetAnim.elapsed = 0;
+      budgetAnim.callbackFired = false;
+
+      if (nextPhase === 'entering') {
+        budgetAnim.seed = Math.floor(Math.random() * 1000000) + 1;
+        budgetAnim.targetTile = null;
+        budgetAnim.focus = 0;
+        state.isDragging = false;
+        state.isPressed = false;
+        state.pressHoldTimer = 0;
+        state.activeTileKey = null;
+        syncBudgetCardOverlayRect(false);
+      } else if (nextPhase === 'active') {
+        // Pick a vertical photo tile currently off-screen to the right and roll + zoom to center it
+        uploadBudgetTexture(budgetFormRef.current.firstName, budgetFormRef.current.phoneDigits);
+        const chosen = pickRightOffscreenBudgetTile();
+        const goal = computeBudgetTileGoal(chosen);
+        budgetAnim.targetTile = chosen;
+        budgetAnim.startPanX = state.panX;
+        budgetAnim.startPanY = state.panY;
+        budgetAnim.startZoom = state.zoomScale;
+        budgetAnim.startColumnShift = state.columnShiftOffset;
+        budgetAnim.goalPanX = goal.goalPanX;
+        budgetAnim.goalPanY = goal.goalPanY;
+        budgetAnim.goalZoom = goal.goalZoom;
+        budgetAnim.focus = 0;
+        state.isDragging = false;
+        state.isPressed = false;
+        state.vx = 0;
+        state.vy = 0;
+        syncBudgetCardOverlayRect(false);
+      } else if (nextPhase === 'exiting') {
+        uploadBudgetTexture(budgetFormRef.current.firstName, budgetFormRef.current.phoneDigits);
+        const colW =
+          (budgetAnim.targetTile && layout.columns[budgetAnim.targetTile.colIndex]?.width) || 360;
+        budgetAnim.exitStartPanX = state.panX;
+        budgetAnim.exitStartPanY = state.panY;
+        budgetAnim.exitStartZoom = state.zoomScale;
+        budgetAnim.exitStartFocus = budgetAnim.focus;
+        budgetAnim.exitGoalPanX = state.panX - (viewportW * 0.92 + colW * 0.85);
+        budgetAnim.exitGoalPanY = state.panY - 42;
+        state.isDragging = false;
+        state.isPressed = false;
+        state.vx = 0;
+        state.vy = 0;
+        syncBudgetCardOverlayRect(false);
+      } else if (nextPhase === 'relighting') {
+        budgetAnim.seed = Math.floor(Math.random() * 1000000) + 1;
+        budgetAnim.targetTile = null;
+        budgetAnim.focus = 0;
+        state.isDragging = false;
+        state.isPressed = false;
+        syncBudgetCardOverlayRect(false);
+      } else {
+        budgetAnim.targetTile = null;
+        budgetAnim.focus = 0;
+        syncBudgetCardOverlayRect(false);
+      }
+
       syncDomAttributes();
       requestRender();
     };
@@ -1021,7 +1751,6 @@ export default function InfinitePortfolioCanvas({
         '/logo/eu.jpg',
         '/logo/iconpage.png',
         '/logo/preview.jpg',
-        '/promos/natal-bg.jpg',
       ];
 
       const soundTypesCount = Object.keys(DEFAULT_SOUND_FILES).length;
@@ -1123,7 +1852,7 @@ export default function InfinitePortfolioCanvas({
     const pointerHistory: { x: number; y: number; t: number }[] = [];
 
     const handlePointerDown = (clientX: number, clientY: number, id: number) => {
-      if (state.menuOpen) return;
+      if (state.menuOpen || budgetAnim.phase !== 'idle') return;
       pointerId = id;
       downX = clientX;
       downY = clientY;
@@ -1149,7 +1878,7 @@ export default function InfinitePortfolioCanvas({
     };
 
     const handlePointerMove = (clientX: number, clientY: number) => {
-      if (!state.isDragging || state.menuOpen) return;
+      if (!state.isDragging || state.menuOpen || budgetAnim.phase !== 'idle') return;
       const now = performance.now();
 
       const dx = clientX - lastPointerX;
@@ -1188,24 +1917,6 @@ export default function InfinitePortfolioCanvas({
       state.isDragging = false;
       state.isPressed = false;
 
-      // Check if user tapped/clicked the "Reservar" button inside any repeated Promo Frame instance
-      if (totalDragDist < 12 && !state.menuOpen) {
-        const hit = findTileAtPoint(upX, upY, viewportW, viewportH, state, layout);
-        if (hit && hit.photo.isPromoFrame) {
-          const cx = viewportW * 0.5;
-          const cy = viewportH * 0.5;
-          const worldX = cx + (upX - cx) / state.zoomScale;
-          const worldY = cy + (upY - cy) / state.zoomScale;
-          const localU = (worldX - hit.x) / hit.width;
-          const localV = (worldY - hit.y) / hit.height;
-
-          if (localV >= 0.78 && localV <= 0.93 && localU >= 0.22 && localU <= 0.78) {
-            // Tapped "Reservar" button at the bottom of the Promo Frame
-            reservarLinkRef.current?.click();
-          }
-        }
-      }
-
       const lastSample = pointerHistory[pointerHistory.length - 1];
       if (!lastSample || now - lastSample.t > 140 || totalDragDist < 6) {
         state.vx = 0;
@@ -1238,6 +1949,7 @@ export default function InfinitePortfolioCanvas({
     };
     const onTouchMove = (e: TouchEvent) => {
       if (e.touches.length === 0) return;
+      if (budgetAnim.phase !== 'idle') return;
       e.preventDefault();
       const t = e.touches[0];
       handlePointerMove(t.clientX, t.clientY);
@@ -1248,7 +1960,7 @@ export default function InfinitePortfolioCanvas({
     };
 
     const onWheel = (e: WheelEvent) => {
-      if (state.menuOpen) return;
+      if (state.menuOpen || budgetAnim.phase !== 'idle') return;
       e.preventDefault();
       state.targetPanX -= e.deltaX * 0.9;
       state.targetPanY -= e.deltaY * 0.9;
@@ -1258,7 +1970,7 @@ export default function InfinitePortfolioCanvas({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (state.menuOpen) return;
+      if (state.menuOpen || budgetAnim.phase !== 'idle') return;
       const impulse = 560;
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         state.vx = impulse;
@@ -1317,6 +2029,8 @@ export default function InfinitePortfolioCanvas({
       if (maxIntroTimeout !== null) clearTimeout(maxIntroTimeout);
       if (introTimer !== null) clearTimeout(introTimer);
       setMenuOpenRef.current = null;
+      setBudgetPhaseRef.current = null;
+      updateBudgetTextureRef.current = null;
       displayCanvas.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
@@ -1332,6 +2046,7 @@ export default function InfinitePortfolioCanvas({
         photoGpuMap.forEach((entry) => {
           if (entry.tex) gl.deleteTexture(entry.tex);
         });
+        if (budgetTex) gl.deleteTexture(budgetTex);
         if (dummyTex) gl.deleteTexture(dummyTex);
         if (fboTexture) gl.deleteTexture(fboTexture);
         if (fbo) gl.deleteFramebuffer(fbo);
@@ -1364,41 +2079,19 @@ export default function InfinitePortfolioCanvas({
         data-photo-order=""
         data-promo-slide-index={String(activePromoSlideIndex)}
         data-promo-slide-headline={currentPromoSlide.headline}
+        data-budget-phase={budgetPhase}
         role="application"
         aria-label="Galantis Infinite Portfolio Canvas"
         tabIndex={0}
-        className="fixed inset-0 w-screen h-screen overflow-hidden bg-[#050505] cursor-grab active:cursor-grabbing touch-none outline-none"
+        className={`fixed inset-0 w-screen h-screen overflow-hidden bg-black touch-none outline-none ${
+          budgetPhase === 'idle' ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
+        }`}
       >
         <canvas
           ref={glCanvasRef}
           data-testid="portfolio-webgl-canvas"
           className="block w-full h-full"
         />
-
-        {/* Synchronized native anchor for the Promo Frame "RESERVAR" button */}
-        <a
-          ref={reservarLinkRef}
-          href="https://wa.me/5531995977942?text=Ol%C3%A1!%20Quero%20reservar%20minha%20Sess%C3%A3o%20Especial%20de%20Natal%20na%20Galantis."
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="promo-reservar-button"
-          aria-label="Reservar Sessão Especial de Natal"
-          className={`fixed z-10 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
-            promoButtonRect.visible && !menuOpen
-              ? 'pointer-events-auto cursor-pointer'
-              : 'pointer-events-none opacity-0'
-          }`}
-          style={{
-            left: `${promoButtonRect.left}px`,
-            top: `${promoButtonRect.top}px`,
-            width: `${promoButtonRect.width}px`,
-            height: `${promoButtonRect.height}px`,
-          }}
-        >
-          <span className="sr-only">
-            Reservar Sessão Especial de Natal - {currentPromoSlide.headline}
-          </span>
-        </a>
       </div>
 
       {/* Opening Preloader Animation */}

@@ -1,1 +1,131 @@
 @import "tailwindcss";
+
+@keyframes liquidWaveSlide {
+  0% {
+    transform: translate3d(0, 0%, 0);
+  }
+  100% {
+    transform: translate3d(0, -50%, 0);
+  }
+}
+
+@keyframes liquidWaveSlideReverse {
+  0% {
+    transform: translate3d(0, -50%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0%, 0);
+  }
+}
+
+@keyframes liquidShimmerSweep {
+  0% {
+    transform: translate3d(-130%, 0, 0) skewX(-22deg);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+  }
+}
+
+@keyframes liquidGlowDrift {
+  0%, 100% {
+    opacity: 0.45;
+    transform: translate3d(-6%, 0, 0);
+  }
+  50% {
+    opacity: 0.78;
+    transform: translate3d(6%, 0, 0);
+  }
+}
+
+.animate-liquid-wave {
+  animation: liquidWaveSlide 1.7s linear infinite;
+}
+
+.animate-liquid-wave-slow {
+  animation: liquidWaveSlideReverse 2.5s linear infinite;
+}
+
+.animate-liquid-shimmer {
+  animation: liquidShimmerSweep 2.8s ease-in-out infinite;
+}
+
+.animate-liquid-glow {
+  animation: liquidGlowDrift 3.4s ease-in-out infinite;
+}
+
+@keyframes fotolinkGradientFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes fotolinkShimmerSweep {
+  0% {
+    transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-20deg);
+  }
+}
+
+@keyframes fotolinkFloatBadge {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0) rotate(-4deg);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) rotate(4deg);
+  }
+}
+
+.fotolink-discount-gradient {
+  background: linear-gradient(
+    120deg,
+    #3b0764 0%,
+    #6d28d9 28%,
+    #a21caf 54%,
+    #4f46e5 78%,
+    #581c87 100%
+  );
+  background-size: 260% 260%;
+  animation: fotolinkGradientFlow 7.5s ease-in-out infinite;
+}
+
+.fotolink-discount-badge-gradient {
+  background: linear-gradient(115deg, #7c3aed 0%, #c026d3 50%, #4f46e5 100%);
+  background-size: 220% 220%;
+  animation: fotolinkGradientFlow 5.5s ease-in-out infinite;
+}
+
+.animate-fotolink-shimmer {
+  animation: fotolinkShimmerSweep 3.8s ease-in-out infinite;
+}
+
+.animate-fotolink-float {
+  animation: fotolinkFloatBadge 3.2s ease-in-out infinite;
+}
+
+/* Keep dark inputs readable even when Chrome/Safari autofills them */
+.fotolink-dark-input:-webkit-autofill,
+.fotolink-dark-input:-webkit-autofill:hover,
+.fotolink-dark-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #ffffff !important;
+  -webkit-box-shadow: 0 0 0px 1000px #16161b inset !important;
+  box-shadow: 0 0 0px 1000px #16161b inset !important;
+  caret-color: #ffffff;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+@media print {
+  .fotolink-anti-print {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+  }
+}

@@ -9,3 +9,5 @@ coverage/
 .artifacts/
 .agents/
 .aistudio/
+data/fotolink/
+*firebase-adminsdk*.json

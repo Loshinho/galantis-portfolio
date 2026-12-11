@@ -449,18 +449,11 @@ export function createPortfolioLayout(
   while (poolCursor < activePool.length || itemsPerColumn.some((c) => c.length < 3)) {
     const cIdx = colIdx % numColumns;
     const currentColItems = itemsPerColumn[cIdx];
-    const isPromoSlot = cIdx % 3 === 1 && currentColItems.length === Math.floor(cIdx / 2);
 
-    let chosen: PortfolioPhoto;
-    if (isPromoSlot) {
-      chosen = PROMO_NATAL_PHOTO;
-    } else {
-      chosen = activePool[poolCursor % activePool.length];
-      poolCursor += 1;
-    }
-    const ratio = chosen.isPromoFrame
-      ? ASPECT_RATIO_VERTICAL_2_3
-      : normalizePhotoAspectRatio(chosen.aspectRatio);
+    const chosen: PortfolioPhoto = activePool[poolCursor % activePool.length];
+    poolCursor += 1;
+
+    const ratio = normalizePhotoAspectRatio(chosen.aspectRatio);
     currentColItems.push({ ...chosen, aspectRatio: ratio });
     colIdx += 1;
   }
@@ -552,6 +545,11 @@ export function createInitialKinematics(layout?: PortfolioLayout): KinematicsSta
 
 const COLUMN_POLARITIES = [1.0, -1.0, 0.85, -0.85, 0.95, -0.95];
 
+export function getColumnPolarity(colIndex: number): number {
+  const len = COLUMN_POLARITIES.length;
+  return COLUMN_POLARITIES[((colIndex % len) + len) % len];
+}
+
 /**
  * Computes the subtle alternating vertical counter-shift for a given column index.
  */
@@ -563,7 +561,7 @@ export function computeColumnVerticalShift(
   initialPanX = 0,
   initialPanY = 0
 ): number {
-  const polarity = COLUMN_POLARITIES[colIndex % COLUMN_POLARITIES.length];
+  const polarity = getColumnPolarity(colIndex);
   const deltaX = panX - initialPanX;
   const deltaY = panY - initialPanY;
 
