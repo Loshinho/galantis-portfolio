@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import GalantisHeader from '@/components/GalantisHeader';
 import FotoLinkAuthModal from '@/components/fotolink/FotoLinkAuthModal';
+import { clearPendingOrderTracker } from '@/components/fotolink/PendingOrderWatcher';
 import {
   FotoLinkOrder,
   SessionUser,
@@ -132,6 +133,9 @@ export default function FotoLinkOrderPage({
         setEventDeleted(Boolean(data.eventDeleted));
         setPhotos(Array.isArray(data.photos) ? data.photos : []);
         setMpConfigured(Boolean(data.mercadoPagoConfigured));
+        if (data.order?.status === 'paid') {
+          clearPendingOrderTracker();
+        }
       } catch {
         setErrorMsg('Erro de conexão ao consultar o pedido.');
       } finally {
@@ -143,22 +147,37 @@ export default function FotoLinkOrderPage({
 
   useEffect(() => {
     fetchAuth();
-    fetchOrder(Boolean(mpPaymentId || mpReturnFlag === 'success'));
-  }, [fetchAuth, fetchOrder, mpPaymentId, mpReturnFlag]);
+    fetchOrder(true);
+  }, [fetchAuth, fetchOrder]);
 
-  // Gentle polling when waiting for Mercado Pago Pix/Card confirmation
+  // Fast real-time polling + instant check on bank app return while waiting for Pix/Card approval
   useEffect(() => {
     if (!order || order.status !== 'pending' || !mpConfigured) return;
     let polls = 0;
     const interval = setInterval(() => {
       polls += 1;
-      if (polls > 12) {
+      if (polls > 120) {
         clearInterval(interval);
         return;
       }
       fetchOrder(true);
-    }, 5000);
-    return () => clearInterval(interval);
+    }, 2500);
+
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') {
+        fetchOrder(true);
+      }
+    };
+    window.addEventListener('focus', onReturn);
+    window.addEventListener('pageshow', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onReturn);
+      window.removeEventListener('pageshow', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
   }, [fetchOrder, mpConfigured, order]);
 
   const handleManualVerify = async () => {

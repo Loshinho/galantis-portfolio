@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { attachSessionCookie, getCurrentSessionUser } from '@/lib/fotolink-auth';
 import {
+  createMercadoPagoPixPayment,
   createMercadoPagoPreference,
   getPublicBaseUrl,
   isMercadoPagoConfigured,
@@ -11,6 +12,7 @@ import {
   isSafeId,
   listOrdersByUser,
   saveNewOrder,
+  updateOrder,
   validateEventAndPhotoIdsForOrder,
 } from '@/lib/fotolink-store';
 import { FotoLinkOrder, SessionUser, calculatePhotoPricing } from '@/lib/fotolink-types';
@@ -35,6 +37,7 @@ export async function POST(req: NextRequest) {
       phone?: string;
       password?: string;
       name?: string;
+      paymentMethod?: 'pix' | 'checkout_pro';
     };
 
     const eventId = (body.eventId || '').trim();
@@ -132,9 +135,35 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    // 3. Initiate real Mercado Pago Checkout Pro if configured, else local test mode
+    // 3. Initiate real Mercado Pago payment (Direct Instant Pix OR Checkout Pro)
     if (isMercadoPagoConfigured()) {
       const baseUrl = getPublicBaseUrl(req);
+
+      if (body.paymentMethod === 'pix') {
+        try {
+          const pix = await createMercadoPagoPixPayment(order, baseUrl, sessionUser.name);
+          await updateOrder(order.id, { externalPaymentId: pix.paymentId });
+          order.externalPaymentId = pix.paymentId;
+
+          const res = NextResponse.json({
+            order,
+            user: sessionUser,
+            accountCreated,
+            mode: 'mercadopago_pix',
+            pix,
+            checkoutUrl: null,
+          });
+          if (shouldAttachCookie) attachSessionCookie(res, sessionUser);
+          return res;
+        } catch (pixErr) {
+          console.warn(
+            '[fotolink/orders POST] Direct Pix fallback to Checkout Pro:',
+            pixErr
+          );
+          // Gracefully fall back to Checkout Pro so the customer can always pay
+        }
+      }
+
       const mpPref = await createMercadoPagoPreference(order, baseUrl);
       const res = NextResponse.json({
         order,

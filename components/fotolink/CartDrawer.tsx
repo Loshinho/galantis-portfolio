@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Aperture,
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
+  Copy,
   CreditCard,
   Eye,
   EyeOff,
@@ -14,6 +16,7 @@ import {
   Lock,
   Percent,
   QrCode,
+  RefreshCw,
   ShieldCheck,
   ShoppingBag,
   Tag,
@@ -31,6 +34,10 @@ import {
   formatFotoLinkPhone,
   normalizeBrazilPhone,
 } from '@/lib/fotolink-types';
+import {
+  clearPendingOrderTracker,
+  savePendingOrderTracker,
+} from '@/components/fotolink/PendingOrderWatcher';
 import { playUiSoundEffect } from '@/lib/sound-effects';
 
 interface CartDrawerProps {
@@ -45,7 +52,16 @@ interface CartDrawerProps {
   onAuthSuccess: (user: SessionUser) => void;
 }
 
-type DrawerStep = 'review' | 'checkout' | 'demo_pay';
+type DrawerStep = 'review' | 'checkout' | 'pix_pay' | 'demo_pay';
+
+interface ActivePixPayment {
+  order: FotoLinkOrder;
+  paymentId: string;
+  qrCode: string;
+  qrCodeBase64: string;
+  ticketUrl: string | null;
+  expiresAt: string | null;
+}
 
 export default function CartDrawer({
   open,
@@ -61,6 +77,7 @@ export default function CartDrawer({
   const router = useRouter();
 
   const [step, setStep] = useState<DrawerStep>('review');
+  const [paymentChoice, setPaymentChoice] = useState<'pix' | 'checkout_pro'>('pix');
   const [useDifferentAccount, setUseDifferentAccount] = useState(false);
 
   const [phoneDigits, setPhoneDigits] = useState('');
@@ -71,6 +88,13 @@ export default function CartDrawer({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Instant on-site Mercado Pago Pix state
+  const [activePix, setActivePix] = useState<ActivePixPayment | null>(null);
+  const [pixCopied, setPixCopied] = useState(false);
+  const [pixChecking, setPixChecking] = useState(false);
+  const [pixApproved, setPixApproved] = useState(false);
+  const pixRedirectedRef = useRef(false);
 
   // Local test-mode payment state (used only when MERCADOPAGO_ACCESS_TOKEN is not set yet)
   const [pendingDemoOrder, setPendingDemoOrder] = useState<FotoLinkOrder | null>(null);
@@ -84,9 +108,78 @@ export default function CartDrawer({
       setSubmitting(false);
       setUseDifferentAccount(false);
       setPendingDemoOrder(null);
+      setActivePix(null);
+      setPixCopied(false);
+      setPixChecking(false);
+      setPixApproved(false);
+      pixRedirectedRef.current = false;
       setFullName('');
     }
   }, [open]);
+
+  // Automatic real-time Pix payment confirmation polling + instant check when returning from bank app
+  const verifyActivePix = useCallback(
+    async (manual = false) => {
+      if (!activePix || pixRedirectedRef.current) return;
+      if (manual) setPixChecking(true);
+      try {
+        const qs = new URLSearchParams({
+          sync: '1',
+          payment_id: activePix.paymentId,
+        });
+        const res = await fetch(
+          `/api/fotolink/orders/${encodeURIComponent(activePix.order.id)}?${qs.toString()}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data?.order?.status === 'paid' && !pixRedirectedRef.current) {
+          pixRedirectedRef.current = true;
+          clearPendingOrderTracker();
+          setPixApproved(true);
+          playUiSoundEffect('accordion-open');
+          onClearCart();
+          setTimeout(() => {
+            onClose();
+            router.push(`/fotolink/pedido/${encodeURIComponent(activePix.order.id)}`);
+          }, 650);
+        }
+      } catch {
+        // retry on next tick
+      } finally {
+        if (manual) setPixChecking(false);
+      }
+    },
+    [activePix, onClearCart, onClose, router]
+  );
+
+  useEffect(() => {
+    if (!open || step !== 'pix_pay' || !activePix || pixApproved) return;
+
+    let ticks = 0;
+    const interval = setInterval(() => {
+      ticks += 1;
+      if (ticks > 140) {
+        clearInterval(interval);
+        return;
+      }
+      verifyActivePix(false);
+    }, 2500);
+
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') {
+        verifyActivePix(false);
+      }
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [activePix, open, pixApproved, step, verifyActivePix]);
 
   // Lightweight live check whether phone number already has a FotoLink account
   useEffect(() => {
@@ -177,6 +270,7 @@ export default function CartDrawer({
       const payload: Record<string, unknown> = {
         eventId: event.id,
         photoIds: selectedPhotos.map((p) => p.id),
+        paymentMethod: paymentChoice,
       };
       if (needsCredentials) {
         payload.phone = phoneDigits;
@@ -210,21 +304,39 @@ export default function CartDrawer({
       // Case 1: Free unlocked order (R$ 0,00)
       if (data.mode === 'free_unlocked' || order.status === 'paid') {
         playUiSoundEffect('accordion-open');
+        clearPendingOrderTracker();
         onClearCart();
         onClose();
         router.push(`/fotolink/pedido/${encodeURIComponent(order.id)}`);
         return;
       }
 
-      // Case 2: Real Mercado Pago Checkout Pro configured
+      // Case 2: Instant On-Site Mercado Pago Pix (auto-confirms & redirects to download page!)
+      if (data.mode === 'mercadopago_pix' && data.pix?.qrCode && data.pix?.qrCodeBase64) {
+        playUiSoundEffect('accordion-open');
+        savePendingOrderTracker(order.id, data.pix.paymentId);
+        setActivePix({
+          order,
+          paymentId: data.pix.paymentId,
+          qrCode: data.pix.qrCode,
+          qrCodeBase64: data.pix.qrCodeBase64,
+          ticketUrl: data.pix.ticketUrl || null,
+          expiresAt: data.pix.expiresAt || null,
+        });
+        setStep('pix_pay');
+        return;
+      }
+
+      // Case 3: Mercado Pago Checkout Pro (Card / Balance / Fallback)
       if (data.mode === 'mercadopago' && typeof data.checkoutUrl === 'string' && data.checkoutUrl) {
         playUiSoundEffect('accordion-open');
+        savePendingOrderTracker(order.id);
         onClearCart();
         window.location.href = data.checkoutUrl;
         return;
       }
 
-      // Case 3: Local Test Mode (MERCADOPAGO_ACCESS_TOKEN not configured yet)
+      // Case 4: Local Test Mode (MERCADOPAGO_ACCESS_TOKEN not configured yet)
       playUiSoundEffect('accordion-open');
       setPendingDemoOrder(order);
       setStep('demo_pay');
@@ -232,6 +344,46 @@ export default function CartDrawer({
       setErrorMsg('Erro de conexão ao iniciar o checkout.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSwitchPixToCheckoutPro = async () => {
+    if (!activePix || submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/fotolink/orders/${encodeURIComponent(activePix.order.id)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'retry_mercadopago' }),
+        }
+      );
+      const data = await res.json();
+      if (res.ok && data.checkoutUrl) {
+        savePendingOrderTracker(activePix.order.id);
+        onClearCart();
+        window.location.href = data.checkoutUrl;
+        return;
+      }
+      setErrorMsg(data?.error || 'Não foi possível abrir o pagamento por cartão.');
+    } catch {
+      setErrorMsg('Erro de conexão ao abrir o Mercado Pago.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCopyPixCode = async () => {
+    if (!activePix?.qrCode) return;
+    try {
+      await navigator.clipboard.writeText(activePix.qrCode);
+      playUiSoundEffect('feedback-step');
+      setPixCopied(true);
+      setTimeout(() => setPixCopied(false), 3000);
+    } catch {
+      // fallback select
     }
   };
 
@@ -286,8 +438,10 @@ export default function CartDrawer({
               {step === 'review'
                 ? 'Etapa 1 de 2 • Conferência'
                 : step === 'checkout'
-                  ? 'Etapa 2 de 2 • Conta & Mercado Pago'
-                  : 'Mercado Pago • Modo Teste Local'}
+                  ? 'Etapa 2 de 2 • Conta & Pagamento'
+                  : step === 'pix_pay'
+                    ? 'Pix Instantâneo • Mercado Pago'
+                    : 'Mercado Pago • Modo Teste Local'}
             </p>
             <h2
               className="text-[28px] leading-tight font-normal tracking-[0.04em] text-white truncate"
@@ -297,7 +451,9 @@ export default function CartDrawer({
                 ? `Seu Carrinho (${selectedPhotos.length})`
                 : step === 'checkout'
                   ? 'Finalizar Compra'
-                  : 'Confirmar Pagamento'}
+                  : step === 'pix_pay'
+                    ? 'Pague com Pix'
+                    : 'Confirmar Pagamento'}
             </h2>
           </div>
 
@@ -722,30 +878,77 @@ export default function CartDrawer({
                 )}
               </div>
 
-              {/* Payment Methods Info */}
-              <div className="rounded-[15px] border border-white/10 bg-white/[0.025] p-4 flex flex-col gap-2.5">
+              {/* Payment Method Selector */}
+              <div className="rounded-[15px] border border-white/10 bg-white/[0.025] p-4 flex flex-col gap-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] uppercase tracking-[0.2em] text-white/65">
-                    Pagamento via Mercado Pago
+                  <span className="text-[11px] uppercase tracking-[0.2em] text-white/70">
+                    Forma de Pagamento
                   </span>
                   <Lock className="w-3.5 h-3.5 text-white/50" />
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {['Pix Instantâneo', 'Cartão de Crédito', 'Débito', 'Saldo Mercado Livre'].map(
-                    (method) => (
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSoundEffect('feedback-step');
+                      setPaymentChoice('pix');
+                    }}
+                    className={`p-3 rounded-[13px] border text-left flex flex-col gap-1 transition-all cursor-pointer ${
+                      paymentChoice === 'pix'
+                        ? 'border-white bg-white text-black'
+                        : 'border-white/15 bg-black/40 text-white/80 hover:border-white/35'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <QrCode className="w-4 h-4" />
                       <span
-                        key={method}
-                        className="px-2.5 py-1 rounded-full border border-white/12 bg-black/50 text-[10.5px] text-white/75"
+                        className={`text-[9px] uppercase tracking-[0.14em] font-bold px-1.5 py-0.5 rounded-full ${
+                          paymentChoice === 'pix'
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-emerald-500/20 text-emerald-300'
+                        }`}
                       >
-                        {method}
+                        Na hora
                       </span>
-                    )
-                  )}
+                    </div>
+                    <span className="text-[13px] font-semibold mt-0.5">Pix Instantâneo</span>
+                    <span
+                      className={`text-[10.5px] leading-snug ${
+                        paymentChoice === 'pix' ? 'text-black/65' : 'text-white/45'
+                      }`}
+                    >
+                      Pague aqui e baixe automaticamente
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSoundEffect('feedback-step');
+                      setPaymentChoice('checkout_pro');
+                    }}
+                    className={`p-3 rounded-[13px] border text-left flex flex-col gap-1 transition-all cursor-pointer ${
+                      paymentChoice === 'checkout_pro'
+                        ? 'border-white bg-white text-black'
+                        : 'border-white/15 bg-black/40 text-white/80 hover:border-white/35'
+                    }`}
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span className="text-[13px] font-semibold mt-0.5">Cartão / MP</span>
+                    <span
+                      className={`text-[10.5px] leading-snug ${
+                        paymentChoice === 'checkout_pro' ? 'text-black/65' : 'text-white/45'
+                      }`}
+                    >
+                      Crédito, Débito ou Mercado Pago
+                    </span>
+                  </button>
                 </div>
+
                 <p className="text-[11.5px] text-white/45 leading-relaxed">
-                  Assim que o pagamento for confirmado, suas fotos em resolução original são
-                  liberadas automaticamente para download individual ou todas juntas, sem marca
-                  d’água.
+                  Assim que o pagamento for confirmado, você é levado automaticamente para a tela de
+                  download em resolução original, sem marca d’água.
                 </p>
               </div>
 
@@ -765,17 +968,148 @@ export default function CartDrawer({
                 {submitting ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Conectando ao Mercado Pago...</span>
+                    <span>
+                      {paymentChoice === 'pix'
+                        ? 'Gerando QR Code Pix...'
+                        : 'Conectando ao Mercado Pago...'}
+                    </span>
                   </>
                 ) : (
                   <>
-                    <span>Pagar {formatCurrencyBRL(pricing.total)} • Mercado Pago</span>
+                    <span>
+                      {paymentChoice === 'pix'
+                        ? `Gerar Pix ${formatCurrencyBRL(pricing.total)}`
+                        : `Pagar ${formatCurrencyBRL(pricing.total)} • Mercado Pago`}
+                    </span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
               </button>
             </div>
           </form>
+        )}
+
+        {/* STEP 2B: INSTANT ON-SITE MERCADO PAGO PIX (auto-confirms & redirects to download page!) */}
+        {step === 'pix_pay' && activePix && (
+          <div className="flex-1 min-h-0 flex flex-col">
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 flex flex-col items-center gap-4">
+              {pixApproved ? (
+                <div className="w-full rounded-[18px] border border-emerald-400/35 bg-emerald-500/15 p-6 text-center flex flex-col items-center gap-3 my-auto">
+                  <CheckCircle2 className="w-12 h-12 text-emerald-300" />
+                  <p
+                    className="text-[28px] text-white leading-tight"
+                    style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
+                  >
+                    Pix Confirmado!
+                  </p>
+                  <p className="text-[13px] text-emerald-100/85">
+                    Abrindo suas fotos em resolução original agora...
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* Live Status Pill */}
+                  <div className="w-full rounded-[14px] border border-emerald-400/25 bg-emerald-500/10 px-4 py-3 flex items-center gap-3">
+                    <Loader2 className="w-4 h-4 text-emerald-300 animate-spin shrink-0" />
+                    <div className="min-w-0 text-[12px] text-emerald-100/90 leading-snug">
+                      <p className="font-semibold text-emerald-200">
+                        Aguardando pagamento Pix...
+                      </p>
+                      <p className="text-emerald-100/70">
+                        Assim que pagar no banco, esta tela abre seus downloads sozinha!
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Amount Summary */}
+                  <div className="w-full rounded-[15px] border border-white/12 bg-white/[0.03] px-4 py-3 flex items-center justify-between">
+                    <div>
+                      <p className="text-[10px] uppercase tracking-[0.2em] text-white/45">
+                        {activePix.order.photoIds.length}{' '}
+                        {activePix.order.photoIds.length === 1 ? 'foto' : 'fotos'}
+                      </p>
+                      <p className="text-[13px] text-white/85 truncate max-w-[200px]">
+                        {activePix.order.eventName}
+                      </p>
+                    </div>
+                    <span
+                      className="text-[26px] text-white"
+                      style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
+                    >
+                      {formatCurrencyBRL(activePix.order.total)}
+                    </span>
+                  </div>
+
+                  {/* QR Code Card */}
+                  <div className="p-4 rounded-[20px] bg-white shadow-[0_14px_45px_rgba(0,0,0,0.65)]">
+                    <img
+                      src={`data:image/png;base64,${activePix.qrCodeBase64}`}
+                      alt="QR Code Pix Mercado Pago"
+                      className="w-48 h-48 sm:w-52 sm:h-52 object-contain"
+                    />
+                  </div>
+
+                  {/* Copy Pix Code Button */}
+                  <div className="w-full flex flex-col gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyPixCode}
+                      className={`w-full h-12 rounded-[14px] text-[12px] font-semibold uppercase tracking-[0.18em] flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                        pixCopied
+                          ? 'bg-emerald-400 text-black'
+                          : 'bg-white text-black hover:bg-white/90 active:scale-[0.99]'
+                      }`}
+                    >
+                      {pixCopied ? (
+                        <>
+                          <Check className="w-4 h-4 stroke-[2.8]" />
+                          <span>Código Pix Copiado!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4" />
+                          <span>Copiar Código Pix (Copia e Cola)</span>
+                        </>
+                      )}
+                    </button>
+
+                    <div className="rounded-[12px] border border-white/10 bg-black/50 px-3 py-2 text-[11px] text-white/45 font-mono truncate select-all">
+                      {activePix.qrCode}
+                    </div>
+                  </div>
+
+                  {errorMsg && (
+                    <div className="w-full rounded-[13px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-[12.5px] text-red-300">
+                      {errorMsg}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {!pixApproved && (
+              <div className="px-6 py-4 border-t border-white/12 bg-[#070709] flex flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={pixChecking}
+                  onClick={() => verifyActivePix(true)}
+                  className="w-full h-11 rounded-[13px] border border-white/25 bg-white/10 hover:bg-white/18 text-[11.5px] font-semibold uppercase tracking-[0.18em] text-white flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${pixChecking ? 'animate-spin' : ''}`} />
+                  <span>{pixChecking ? 'Verificando no Mercado Pago...' : 'Já paguei • Liberar agora'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleSwitchPixToCheckoutPro}
+                  className="w-full h-9 text-[11px] uppercase tracking-[0.16em] text-white/55 hover:text-white transition-colors cursor-pointer"
+                >
+                  Prefere pagar com Cartão ou Mercado Pago?
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {/* STEP 3: LOCAL SANDBOX DEMO PAYMENT (only when MERCADOPAGO_ACCESS_TOKEN not configured yet) */}

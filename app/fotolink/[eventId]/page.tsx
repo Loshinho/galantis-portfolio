@@ -25,6 +25,7 @@ import PhotoLightbox from '@/components/fotolink/PhotoLightbox';
 import CartDrawer from '@/components/fotolink/CartDrawer';
 import DiscountPromoBanner from '@/components/fotolink/DiscountPromoBanner';
 import AntiPrintShieldOverlay from '@/components/fotolink/AntiPrintShieldOverlay';
+import PendingOrderWatcher from '@/components/fotolink/PendingOrderWatcher';
 import {
   FotoLinkOrder,
   PublicEventSummary,
@@ -1189,6 +1190,9 @@ export default function FotoLinkEventGalleryPage({
           }}
         />
       )}
+
+      {/* Automatic Payment Confirmation & Redirect Watcher */}
+      <PendingOrderWatcher onRefreshAuth={fetchAuth} />
 
       {/* Login / Account Modal */}
       <FotoLinkAuthModal

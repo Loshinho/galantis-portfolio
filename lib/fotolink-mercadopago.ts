@@ -219,3 +219,101 @@ export async function verifyMercadoPagoPaymentForOrder(
     paymentMethod: latest?.payment_method_id,
   };
 }
+
+export interface MercadoPagoPixResult {
+  paymentId: string;
+  qrCode: string;
+  qrCodeBase64: string;
+  ticketUrl: string | null;
+  expiresAt: string | null;
+}
+
+/**
+ * Creates a real instant Mercado Pago Pix payment directly via /v1/payments so the customer
+ * gets a live QR Code + Copia-e-Cola right inside the site and is redirected automatically
+ * to the download screen the very second Pix is paid.
+ */
+export async function createMercadoPagoPixPayment(
+  order: FotoLinkOrder,
+  baseUrl: string,
+  payerName?: string
+): Promise<MercadoPagoPixResult> {
+  const token = getMercadoPagoAccessToken();
+  if (!token) {
+    throw new Error('MERCADOPAGO_ACCESS_TOKEN não configurado.');
+  }
+
+  const isHttps = baseUrl.startsWith('https://') && !baseUrl.includes('localhost');
+  const cleanPhone = (order.userPhone || '').replace(/\D/g, '') || 'cliente';
+  const safeName = (payerName || 'Cliente Galantis').trim();
+  const nameParts = safeName.split(/\s+/);
+  const firstName = nameParts[0] || 'Cliente';
+  const lastName = nameParts.slice(1).join(' ') || 'FotoLink';
+
+  const expirationDate = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+  const payload: Record<string, unknown> = {
+    transaction_amount: Number(order.total.toFixed(2)),
+    description: `${order.eventName} (${order.photoIds.length} ${
+      order.photoIds.length === 1 ? 'foto' : 'fotos'
+    })`,
+    payment_method_id: 'pix',
+    external_reference: order.id,
+    date_of_expiration: expirationDate,
+    payer: {
+      email: `cliente.${cleanPhone}@galantis.online`,
+      first_name: firstName,
+      last_name: lastName,
+    },
+    metadata: {
+      order_id: order.id,
+      event_id: order.eventId,
+      user_phone: order.userPhone,
+      photo_count: order.photoIds.length,
+    },
+  };
+
+  if (isHttps) {
+    payload.notification_url = `${baseUrl}/api/fotolink/payments/mercadopago/webhook`;
+  }
+
+  const response = await fetch(`${MP_API_BASE}/v1/payments`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      'X-Idempotency-Key': `pix_${order.id}`,
+    },
+    body: JSON.stringify(payload),
+    cache: 'no-store',
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    id?: string | number;
+    message?: string;
+    date_of_expiration?: string;
+    point_of_interaction?: {
+      transaction_data?: {
+        qr_code?: string;
+        qr_code_base64?: string;
+        ticket_url?: string;
+      };
+    };
+  };
+
+  const tx = data.point_of_interaction?.transaction_data;
+  if (!response.ok || !data.id || !tx?.qr_code || !tx?.qr_code_base64) {
+    throw new Error(
+      data.message || `Não foi possível gerar o Pix no Mercado Pago (HTTP ${response.status}).`
+    );
+  }
+
+  return {
+    paymentId: String(data.id),
+    qrCode: tx.qr_code,
+    qrCodeBase64: tx.qr_code_base64,
+    ticketUrl: tx.ticket_url || null,
+    expiresAt: data.date_of_expiration || expirationDate,
+  };
+}
+

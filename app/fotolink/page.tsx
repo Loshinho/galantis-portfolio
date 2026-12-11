@@ -15,6 +15,7 @@ import {
 import GalantisHeader from '@/components/GalantisHeader';
 import FotoLinkAuthModal from '@/components/fotolink/FotoLinkAuthModal';
 import FotoLinkAdminPanel, { AdminStats } from '@/components/fotolink/FotoLinkAdminPanel';
+import PendingOrderWatcher from '@/components/fotolink/PendingOrderWatcher';
 import {
   FOTOLINK_CATEGORIES,
   FotoLinkOrder,
@@ -455,6 +456,9 @@ export default function FotoLinkPage() {
           </div>
         </section>
       </div>
+
+      {/* Automatic Payment Confirmation & Redirect Watcher */}
+      <PendingOrderWatcher onRefreshAuth={fetchAuth} />
 
       {/* Login / Minha Conta Modal */}
       <FotoLinkAuthModal
