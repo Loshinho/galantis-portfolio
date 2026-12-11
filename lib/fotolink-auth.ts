@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { findUserById, getSessionSecret } from './fotolink-store';
 import { SessionUser } from './fotolink-types';
@@ -19,6 +19,15 @@ function signToken(payload: SessionPayload): string {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
+}
+
+export function createSessionToken(user: SessionUser): string {
+  return signToken({
+    uid: user.id,
+    phone: user.phone,
+    role: user.role,
+    exp: Date.now() + SESSION_MAX_AGE_SEC * 1000,
+  });
 }
 
 function verifyToken(token: string): SessionPayload | null {
@@ -44,12 +53,7 @@ function verifyToken(token: string): SessionPayload | null {
 }
 
 export function attachSessionCookie(res: NextResponse, user: SessionUser): void {
-  const token = signToken({
-    uid: user.id,
-    phone: user.phone,
-    role: user.role,
-    exp: Date.now() + SESSION_MAX_AGE_SEC * 1000,
-  });
+  const token = createSessionToken(user);
 
   res.cookies.set(FOTOLINK_COOKIE_NAME, token, {
     httpOnly: true,
@@ -72,7 +76,17 @@ export function clearSessionCookie(res: NextResponse): void {
 
 export async function getCurrentSessionUser(): Promise<SessionUser | null> {
   const cookieStore = await cookies();
-  const token = cookieStore.get(FOTOLINK_COOKIE_NAME)?.value;
+  let token = cookieStore.get(FOTOLINK_COOKIE_NAME)?.value;
+
+  // Also support Authorization: Bearer <token> for native mobile apps (Galantis LiveSync)
+  if (!token) {
+    const reqHeaders = await headers();
+    const authHeader = reqHeaders.get('authorization') || '';
+    if (authHeader.toLowerCase().startsWith('bearer ')) {
+      token = authHeader.slice(7).trim();
+    }
+  }
+
   if (!token) return null;
 
   const payload = verifyToken(token);

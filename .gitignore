@@ -11,3 +11,7 @@ coverage/
 .aistudio/
 data/fotolink/
 *firebase-adminsdk*.json
+android-livesync/.gradle/
+android-livesync/local.properties
+android-livesync/**/build/
+android-livesync/.idea/

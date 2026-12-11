@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   attachSessionCookie,
   clearSessionCookie,
+  createSessionToken,
   getCurrentSessionUser,
 } from '@/lib/fotolink-auth';
 import { authenticateOrRegisterUser, listOrdersByUser } from '@/lib/fotolink-store';
@@ -25,6 +26,7 @@ export async function POST(req: NextRequest) {
       password?: string;
       name?: string;
       mode?: 'login' | 'auto';
+      includeToken?: boolean;
     };
 
     const result = await authenticateOrRegisterUser(
@@ -49,6 +51,7 @@ export async function POST(req: NextRequest) {
     const res = NextResponse.json({
       user: sessionUser,
       created: result.created,
+      ...(body.includeToken ? { token: createSessionToken(sessionUser) } : {}),
     });
     attachSessionCookie(res, sessionUser);
     return res;
