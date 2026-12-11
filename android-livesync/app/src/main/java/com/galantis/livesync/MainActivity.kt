@@ -289,6 +289,10 @@ private fun GalantisLiveSyncApp() {
             hasOverlayPermission = hasOverlayPermission,
             onRequestOverlayPermission = { requestOverlayPermission() },
             onOpenSonyIem = { launchSonyIemApp(context) },
+            onSyncTodayPhotos = {
+                LiveSyncEngine.syncTodayPhotosNow(context)
+                Toast.makeText(context, "Buscando fotos novas de hoje na pasta IEM...", Toast.LENGTH_SHORT).show()
+            },
             onTogglePause = { LiveSyncEngine.togglePause() },
             onOpenRecalibrate = {
                 val latest = engineState.lastProcessedUri

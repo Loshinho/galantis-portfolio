@@ -57,6 +57,7 @@ fun LiveDashboardScreen(
     hasOverlayPermission: Boolean,
     onRequestOverlayPermission: () -> Unit,
     onOpenSonyIem: () -> Unit,
+    onSyncTodayPhotos: () -> Unit,
     onTogglePause: () -> Unit,
     onOpenRecalibrate: () -> Unit,
     onUseLatestFolderPhotoForCalibration: () -> Unit,
@@ -312,7 +313,12 @@ fun LiveDashboardScreen(
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        text = "Pasta monitorada: ${state.watchedFolder}",
+                        text = buildString {
+                            append("Pasta monitorada: ${state.watchedFolder}")
+                            if (state.skippedDuplicatesCount > 0) {
+                                append(" • ${state.skippedDuplicatesCount} repetida(s) ignorada(s)")
+                            }
+                        },
                         color = GalantisColors.TextSecondary,
                         fontSize = 11.sp
                     )
@@ -366,20 +372,34 @@ fun LiveDashboardScreen(
             }
 
             OutlinedButton(
-                onClick = onManualUploadPhoto,
+                onClick = onSyncTodayPhotos,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(46.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.AddPhotoAlternate,
+                    imageVector = Icons.Default.Refresh,
                     contentDescription = null,
+                    tint = GalantisColors.InfoBlue,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("Sync hoje", color = Color.White, fontSize = 12.sp)
+            }
+
+            OutlinedButton(
+                onClick = onManualUploadPhoto,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .height(46.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AddPhotoAlternate,
+                    contentDescription = "Enviar foto manual",
                     tint = Color.White,
                     modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Enviar foto", color = Color.White, fontSize = 12.sp)
             }
 
             if (state.failedCount > 0) {

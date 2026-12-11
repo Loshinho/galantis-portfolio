@@ -180,6 +180,7 @@ data class LiveSyncState(
     val sentCount: Int = 0,
     val queueCount: Int = 0,
     val failedCount: Int = 0,
+    val skippedDuplicatesCount: Int = 0,
     val networkStatus: NetworkRouteStatus = NetworkRouteStatus.WIFI_INTERNET,
     val statusText: String = "Pronto para iniciar",
     val logs: List<UploadLogEntry> = emptyList()

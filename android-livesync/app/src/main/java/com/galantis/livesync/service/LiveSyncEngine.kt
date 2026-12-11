@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
+import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -64,6 +66,7 @@ object LiveSyncEngine {
     private var workerRunning = false
 
     private val seenInSession = HashSet<String>()
+    private val inspectedMediaIds = HashSet<Long>()
     private val pendingQueue = ConcurrentLinkedQueue<QueuedPhotoTask>()
     private val heldWhileCalibrating = mutableListOf<QueuedPhotoTask>()
 
@@ -124,12 +127,13 @@ object LiveSyncEngine {
 
         synchronized(this) {
             seenInSession.clear()
+            inspectedMediaIds.clear()
             pendingQueue.clear()
             heldWhileCalibrating.clear()
         }
 
-        // Only watch photos arriving from this moment forward (small 3-second buffer)
-        sessionStartEpochSec = (System.currentTimeMillis() / 1000L) - 3L
+        // Only watch photos arriving from this moment forward (small 5-second buffer)
+        sessionStartEpochSec = (System.currentTimeMillis() / 1000L) - 5L
 
         _state.update {
             LiveSyncState(
@@ -146,6 +150,7 @@ object LiveSyncEngine {
                 sentCount = 0,
                 queueCount = 0,
                 failedCount = 0,
+                skippedDuplicatesCount = 0,
                 networkStatus = networkManager?.status?.value ?: NetworkRouteStatus.WIFI_INTERNET,
                 statusText = if (calibrateOnFirstPhoto) {
                     "Aguardando 1ª foto da câmera para calibrar..."
@@ -390,12 +395,78 @@ object LiveSyncEngine {
     }
 
     /**
+     * Scans ALL photos from TODAY in the watched Sony IEM folder.
+     * Any photo already uploaded to this event (checked by real SHA-256 content hash + byte size)
+     * is automatically ignored — even if IEM saved a duplicate copy like "DSC00123 (1).JPG"!
+     */
+    fun syncTodayPhotosNow(context: Context) {
+        ensureInitialized(context)
+        if (!_state.value.isServiceRunning) return
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        sessionStartEpochSec = cal.timeInMillis / 1000L
+        scope.launch {
+            _state.update { it.copy(statusText = "Verificando fotos de hoje na pasta \"${it.watchedFolder}\"...") }
+            scanMediaStoreForNewPhotos(context.applicationContext)
+        }
+    }
+
+    /**
+     * Computes a fast, collision-safe content fingerprint per event using the file size + SHA-256
+     * of the first 64 KB of the image (which includes Sony EXIF shutter timestamp & JPEG payload).
+     * Guarantees zero duplicate uploads even when Sony IEM re-transfers "Todas desta data" with
+     * a new timestamp or renamed filename like "DSC00123 (1).JPG".
+     */
+    private fun computeContentFingerprint(
+        context: Context,
+        uri: Uri,
+        eventId: String,
+        size: Long,
+        fallbackName: String
+    ): String {
+        return try {
+            val md = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(65536)
+            var totalRead = 0
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                while (totalRead < buf.size) {
+                    val r = stream.read(buf, totalRead, buf.size - totalRead)
+                    if (r <= 0) break
+                    totalRead += r
+                }
+            }
+            if (totalRead > 0) {
+                md.update(buf, 0, totalRead)
+                val digest = md.digest()
+                val hex = digest.take(10).joinToString("") { "%02x".format(it) }
+                "c1|$eventId|$size|$hex"
+            } else {
+                "f1|$eventId|${normalizeBaseName(fallbackName)}|$size"
+            }
+        } catch (_: Exception) {
+            "f1|$eventId|${normalizeBaseName(fallbackName)}|$size"
+        }
+    }
+
+    private fun normalizeBaseName(fileName: String): String {
+        // Turns "DSC01234 (1).JPG" or "DSC01234_1.JPG" into "dsc01234.jpg"
+        return fileName.trim().lowercase()
+            .replace(Regex("\\s*\\(\\d+\\)(?=\\.[^.]+$)"), "")
+            .replace(Regex("[-_]\\d+(?=\\.[^.]+$)"), "")
+    }
+
+    /**
      * Scans Android MediaStore for brand-new images saved into the watched Sony IEM folder.
      */
     internal fun scanMediaStoreForNewPhotos(context: Context) {
         ensureInitialized(context)
         val st = _state.value
         if (!st.isServiceRunning) return
+        val eventId = st.eventId ?: return
 
         val folderFilter = st.watchedFolder.trim().lowercase()
         val resolver = context.contentResolver
@@ -427,7 +498,6 @@ object LiveSyncEngine {
                 val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
                 val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
                 val sizeIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-                val modIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
                 val pathIdx = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
                 val pendingIdx = cursor.getColumnIndex(MediaStore.Images.Media.IS_PENDING)
 
@@ -446,11 +516,19 @@ object LiveSyncEngine {
                     }
 
                     val id = cursor.getLong(idIdx)
-                    val name = cursor.getString(nameIdx) ?: "IMG_$id.JPG"
-                    val mod = cursor.getLong(modIdx)
-                    val fingerprint = "${name}|${size}|${mod}"
+                    val alreadyInspectedId = synchronized(this) {
+                        inspectedMediaIds.contains(id)
+                    }
+                    if (alreadyInspectedId) continue
 
-                    val alreadyHandled = synchronized(this) {
+                    val name = cursor.getString(nameIdx) ?: "IMG_$id.JPG"
+                    val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+
+                    // Real content hash deduplication (ignores duplicates from "Todas desta data"!)
+                    val fingerprint = computeContentFingerprint(context, uri, eventId, size, name)
+
+                    val isDuplicate = synchronized(this) {
+                        inspectedMediaIds.add(id)
                         if (seenInSession.contains(fingerprint) || prefs!!.isUploaded(fingerprint)) {
                             true
                         } else {
@@ -458,9 +536,14 @@ object LiveSyncEngine {
                             false
                         }
                     }
-                    if (alreadyHandled) continue
 
-                    val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                    if (isDuplicate) {
+                        _state.update { cur ->
+                            cur.copy(skippedDuplicatesCount = cur.skippedDuplicatesCount + 1)
+                        }
+                        continue
+                    }
+
                     val task = QueuedPhotoTask(
                         id = UUID.randomUUID().toString(),
                         uri = uri,

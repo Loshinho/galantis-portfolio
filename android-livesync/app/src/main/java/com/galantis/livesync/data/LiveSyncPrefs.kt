@@ -90,8 +90,8 @@ class LiveSyncPrefs(context: Context) {
         val existing = prefs.getStringSet(KEY_UPLOADED_SET, emptySet())?.toMutableList() ?: mutableListOf()
         if (!existing.contains(fingerprint)) {
             existing.add(fingerprint)
-            // Keep bounded to most recent 1500 photos per device
-            val trimmed = if (existing.size > 1500) existing.takeLast(1500).toSet() else existing.toSet()
+            // Keep bounded to most recent 6000 photos across events
+            val trimmed = if (existing.size > 6000) existing.takeLast(6000).toSet() else existing.toSet()
             prefs.edit().putStringSet(KEY_UPLOADED_SET, trimmed).apply()
         }
     }

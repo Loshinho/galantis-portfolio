@@ -546,16 +546,30 @@ class LiveSyncOverlayController(private val context: Context) {
             setPadding(0, dp(10), 0, 0)
         }
 
+        val syncTodayButton = TextView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(42)).apply {
+                marginEnd = dp(6)
+            }
+            gravity = Gravity.CENTER
+            text = "Sync Hoje"
+            setTextColor(Color.parseColor("#38BDF8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10), 0, dp(10), 0)
+            background = roundedBox(Color.parseColor("#18181B"), Color.parseColor("#38BDF8"), dp(12))
+            setOnClickListener { LiveSyncEngine.syncTodayPhotosNow(context) }
+        }
+
         val pauseButton = TextView(context).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(42)).apply {
-                marginEnd = dp(8)
+                marginEnd = dp(6)
             }
             gravity = Gravity.CENTER
             text = "Pausar"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(14), 0, dp(14), 0)
+            setPadding(dp(10), 0, dp(10), 0)
             background = roundedBox(Color.parseColor("#27272A"), Color.parseColor("#3F3F46"), dp(12))
             setOnClickListener { LiveSyncEngine.togglePause() }
         }
@@ -563,9 +577,9 @@ class LiveSyncOverlayController(private val context: Context) {
         val okButton = TextView(context).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
             gravity = Gravity.CENTER
-            text = "OK — ATIVAR AUTOMÁTICO"
+            text = "OK — ATIVAR"
             setTextColor(Color.BLACK)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
             background = roundedBox(COLOR_GREEN, COLOR_GREEN, dp(12))
             setOnClickListener {
@@ -578,6 +592,7 @@ class LiveSyncOverlayController(private val context: Context) {
             }
         }
 
+        actionsRow.addView(syncTodayButton)
         actionsRow.addView(pauseButton)
         actionsRow.addView(okButton)
         panel.addView(actionsRow)
