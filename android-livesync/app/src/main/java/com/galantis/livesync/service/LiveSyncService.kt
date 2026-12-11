@@ -31,17 +31,21 @@ class LiveSyncService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
+    private var stateCollectorJob: Job? = null
     private var mediaObserver: ContentObserver? = null
+    private var overlayController: LiveSyncOverlayController? = null
 
     override fun onCreate() {
         super.onCreate()
         LiveSyncEngine.ensureInitialized(this)
         createNotificationChannel()
+        overlayController = LiveSyncOverlayController(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                overlayController?.hide()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -49,6 +53,7 @@ class LiveSyncService : Service() {
             else -> {
                 startInForeground()
                 startWatching()
+                overlayController?.show()
             }
         }
         return START_STICKY
@@ -73,6 +78,13 @@ class LiveSyncService : Service() {
             refreshNotification()
         }
 
+        stateCollectorJob?.cancel()
+        stateCollectorJob = serviceScope.launch {
+            LiveSyncEngine.state.collect { state ->
+                overlayController?.update(state)
+            }
+        }
+
         if (mediaObserver == null) {
             val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
@@ -94,7 +106,7 @@ class LiveSyncService : Service() {
         pollJob = serviceScope.launch {
             while (isActive) {
                 LiveSyncEngine.scanMediaStoreForNewPhotos(applicationContext)
-                delay(3500L)
+                delay(3000L)
             }
         }
     }
@@ -125,7 +137,7 @@ class LiveSyncService : Service() {
 
         val title = when {
             st.awaitingCalibration && st.pendingCalibrationUri != null ->
-                "1ª foto recebida! Toque para calibrar"
+                "1ª foto recebida! Ajuste pela bolha flutuante"
             st.awaitingCalibration ->
                 "Aguardando 1ª foto • ${st.eventTitle}"
             st.isPaused ->
@@ -163,7 +175,10 @@ class LiveSyncService : Service() {
 
     override fun onDestroy() {
         LiveSyncEngine.onNotificationRefreshNeeded = null
+        stateCollectorJob?.cancel()
         pollJob?.cancel()
+        overlayController?.destroy()
+        overlayController = null
         mediaObserver?.let {
             runCatching { contentResolver.unregisterContentObserver(it) }
         }

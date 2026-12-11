@@ -64,12 +64,14 @@ fun EventSetupScreen(
     isLoadingEvents: Boolean,
     errorMessage: String?,
     hasMediaPermission: Boolean,
+    hasOverlayPermission: Boolean,
     onRequestPermissions: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
     onRefreshEvents: () -> Unit,
     onSelectEvent: (FotoLinkEvent) -> Unit,
     onFolderChange: (String) -> Unit,
     onDetectFolderFromGallery: () -> Unit,
-    onStartLiveSync: (event: FotoLinkEvent, folder: String, calibrateFirstPhoto: Boolean) -> Unit,
+    onStartLiveSync: (event: FotoLinkEvent, folder: String, calibrateFirstPhoto: Boolean, launchIem: Boolean) -> Unit,
     onLogout: () -> Unit
 ) {
     var calibrateOnFirstPhoto by remember { mutableStateOf(true) }
@@ -150,6 +152,42 @@ fun EventSetupScreen(
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("Liberar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (!hasOverlayPermission) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GalantisColors.InfoBlue.copy(alpha = 0.14f))
+                    .border(1.dp, GalantisColors.InfoBlue.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                    .padding(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Ative a Bolha Flutuante para calibrar e enviar POR CIMA do IEM sem desconectar a Sony a6400.",
+                        color = Color(0xFFBAE6FD),
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Button(
+                        onClick = onRequestOverlayPermission,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GalantisColors.InfoBlue,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Ativar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -380,7 +418,7 @@ fun EventSetupScreen(
                 if (!hasMediaPermission) {
                     onRequestPermissions()
                 } else if (selectedEvent != null) {
-                    onStartLiveSync(selectedEvent, watchedFolder, calibrateOnFirstPhoto)
+                    onStartLiveSync(selectedEvent, watchedFolder, calibrateOnFirstPhoto, hasOverlayPermission)
                 }
             },
             enabled = selectedEvent != null,
@@ -402,13 +440,14 @@ fun EventSetupScreen(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (calibrateOnFirstPhoto) {
-                    "INICIAR • CALIBRAR NA 1ª FOTO"
-                } else {
-                    "INICIAR ENVIO AO VIVO"
+                text = when {
+                    hasOverlayPermission && calibrateOnFirstPhoto -> "INICIAR E ABRIR IEM (BOLHA AO VIVO)"
+                    hasOverlayPermission -> "INICIAR AO VIVO + ABRIR IEM"
+                    calibrateOnFirstPhoto -> "INICIAR • CALIBRAR NA 1ª FOTO"
+                    else -> "INICIAR ENVIO AO VIVO"
                 },
-                fontSize = 13.sp,
-                letterSpacing = 1.sp,
+                fontSize = 12.sp,
+                letterSpacing = 0.8.sp,
                 fontWeight = FontWeight.Bold
             )
         }

@@ -1,10 +1,13 @@
 package com.galantis.livesync
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -24,6 +28,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.galantis.livesync.data.LiveSyncPrefs
 import com.galantis.livesync.model.FotoLinkEvent
 import com.galantis.livesync.service.LiveSyncEngine
@@ -55,9 +62,31 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun launchSonyIemApp(context: Context): Boolean {
+    val packages = listOf(
+        "com.sony.playmemories.mobile",      // Sony Imaging Edge Mobile (IEM)
+        "jp.co.sony.imaging.creatorsapp"     // Sony Creators' App
+    )
+    for (pkg in packages) {
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            return true
+        }
+    }
+    Toast.makeText(
+        context,
+        "Imaging Edge Mobile não encontrado automaticamente. Abra o IEM — a bolha flutuante já está ativa!",
+        Toast.LENGTH_LONG
+    ).show()
+    return false
+}
+
 @Composable
 private fun GalantisLiveSyncApp() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val prefs = remember { LiveSyncPrefs(context) }
     val apiClient = remember { LiveSyncEngine.getApiClient(context) }
@@ -75,7 +104,6 @@ private fun GalantisLiveSyncApp() {
     var watchedFolder by remember { mutableStateOf(prefs.watchedFolder) }
     var customPresets by remember { mutableStateOf(prefs.getCustomPresets()) }
 
-    // Manual recalibration state (mid-event)
     var recalibrateUri by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun checkMediaPermission(): Boolean {
@@ -88,6 +116,19 @@ private fun GalantisLiveSyncApp() {
     }
 
     var hasMediaPermission by remember { mutableStateOf(checkMediaPermission()) }
+    var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+
+    // Re-check overlay & media permissions every time user returns from Android Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasMediaPermission = checkMediaPermission()
+                hasOverlayPermission = Settings.canDrawOverlays(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -107,7 +148,16 @@ private fun GalantisLiveSyncApp() {
         permissionLauncher.launch(perms.toTypedArray())
     }
 
-    // Photo pickers
+    fun requestOverlayPermission() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
     val detectFolderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -164,8 +214,7 @@ private fun GalantisLiveSyncApp() {
         }
     }
 
-    // Screen routing:
-    // 1. Not logged in -> LoginScreen
+    // 1. Login screen
     if (authToken.isNullOrBlank()) {
         LoginScreen(
             initialServerUrl = prefs.serverUrl,
@@ -196,7 +245,7 @@ private fun GalantisLiveSyncApp() {
         return
     }
 
-    // 2. First-photo auto calibration editor OR mid-event manual recalibration editor
+    // 2. Full-screen Calibration Editor (when opened inside LiveSync directly)
     val activeCalibrationUri = recalibrateUri?.first
         ?: if (engineState.isServiceRunning && engineState.awaitingCalibration) engineState.pendingCalibrationUri else null
     val activeCalibrationName = recalibrateUri?.second
@@ -226,7 +275,6 @@ private fun GalantisLiveSyncApp() {
             onBack = {
                 recalibrateUri = null
                 if (isFirst && engineState.pendingCalibrationUri != null) {
-                    // User backed out of first calibration -> confirm neutral or return to dashboard
                     LiveSyncEngine.stopSession(context)
                 }
             }
@@ -234,10 +282,13 @@ private fun GalantisLiveSyncApp() {
         return
     }
 
-    // 3. Live Dashboard when session is running
+    // 3. Live Dashboard
     if (engineState.isServiceRunning) {
         LiveDashboardScreen(
             state = engineState,
+            hasOverlayPermission = hasOverlayPermission,
+            onRequestOverlayPermission = { requestOverlayPermission() },
+            onOpenSonyIem = { launchSonyIemApp(context) },
             onTogglePause = { LiveSyncEngine.togglePause() },
             onOpenRecalibrate = {
                 val latest = engineState.lastProcessedUri
@@ -288,7 +339,9 @@ private fun GalantisLiveSyncApp() {
         isLoadingEvents = isLoadingEvents,
         errorMessage = eventsError,
         hasMediaPermission = hasMediaPermission,
+        hasOverlayPermission = hasOverlayPermission,
         onRequestPermissions = { requestRequiredPermissions() },
+        onRequestOverlayPermission = { requestOverlayPermission() },
         onRefreshEvents = { loadEvents() },
         onSelectEvent = { ev ->
             selectedEventId = ev.id
@@ -302,7 +355,7 @@ private fun GalantisLiveSyncApp() {
         onDetectFolderFromGallery = {
             detectFolderPicker.launch("image/*")
         },
-        onStartLiveSync = { event, folder, calibrateFirst ->
+        onStartLiveSync = { event, folder, calibrateFirst, launchIem ->
             LiveSyncEngine.startSession(
                 context = context,
                 eventId = event.id,
@@ -310,6 +363,9 @@ private fun GalantisLiveSyncApp() {
                 watchedFolder = folder,
                 calibrateOnFirstPhoto = calibrateFirst
             )
+            if (launchIem) {
+                launchSonyIemApp(context)
+            }
         },
         onLogout = {
             LiveSyncEngine.stopSession(context)

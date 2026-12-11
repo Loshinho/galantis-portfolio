@@ -54,6 +54,9 @@ import com.galantis.livesync.ui.theme.GalantisColors
 @Composable
 fun LiveDashboardScreen(
     state: LiveSyncState,
+    hasOverlayPermission: Boolean,
+    onRequestOverlayPermission: () -> Unit,
+    onOpenSonyIem: () -> Unit,
     onTogglePause: () -> Unit,
     onOpenRecalibrate: () -> Unit,
     onUseLatestFolderPhotoForCalibration: () -> Unit,
@@ -143,7 +146,64 @@ fun LiveDashboardScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Sony IEM Foreground Helper Banner (prevents IEM from closing when switching apps!)
+        if (!hasOverlayPermission) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GalantisColors.InfoBlue.copy(alpha = 0.14f))
+                    .border(1.dp, GalantisColors.InfoBlue.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                    .padding(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Ative a Bolha Flutuante para ficar 100% dentro do IEM sem a Sony desconectar.",
+                        color = Color(0xFFBAE6FD),
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = onRequestOverlayPermission,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GalantisColors.InfoBlue,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Ativar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        } else {
+            Button(
+                onClick = onOpenSonyIem,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = Color.Black
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+            ) {
+                Text(
+                    text = "ABRIR IMAGING EDGE MOBILE (COM BOLHA AO VIVO)",
+                    fontSize = 11.sp,
+                    letterSpacing = 0.6.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
 
         // If awaiting 1st photo from Sony a6400, show big clear calibration banner
         if (state.awaitingCalibration) {
