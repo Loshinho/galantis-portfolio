@@ -5,6 +5,7 @@ import {
   safeImageExt,
   sanitizeDiscountTiers,
 } from '@/lib/fotolink-store';
+import { normalizePackFrame, sanitizeAccessCode } from '@/lib/fotolink-types';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,10 @@ export async function POST(req: NextRequest) {
     const name = String(formData.get('name') || '').trim();
     const date = String(formData.get('date') || '').trim();
     const category = String(formData.get('category') || 'Eventos').trim() || 'Eventos';
+    const packFrame = normalizePackFrame(String(formData.get('packFrame') || 'pack1'));
+    const isPrivate = String(formData.get('isPrivate') || 'false') === 'true';
+    const rawAccessCode = String(formData.get('accessCode') || '');
+    const accessCode = isPrivate ? sanitizeAccessCode(rawAccessCode) : null;
     const priceRaw = Number(formData.get('pricePerPhoto'));
     const pricePerPhoto = Number.isFinite(priceRaw) && priceRaw >= 0 ? Number(priceRaw.toFixed(2)) : 0;
 
@@ -27,6 +32,12 @@ export async function POST(req: NextRequest) {
     }
     if (!date) {
       return NextResponse.json({ error: 'Informe a data do evento.' }, { status: 400 });
+    }
+    if (isPrivate && !accessCode) {
+      return NextResponse.json(
+        { error: 'Para evento privado, informe uma senha numérica com exatos 5 dígitos.' },
+        { status: 400 }
+      );
     }
 
     let parsedTiers: unknown = [];
@@ -54,6 +65,8 @@ export async function POST(req: NextRequest) {
       name,
       date,
       category,
+      packFrame,
+      accessCode,
       pricePerPhoto,
       discountTiers,
       coverBuffer,

@@ -15,9 +15,12 @@ import {
   FotoLinkOrder,
   FotoLinkPhoto,
   FotoLinkUser,
+  PackFrameId,
   PublicEventSummary,
   PublicPhotoItem,
   normalizeBrazilPhone,
+  normalizePackFrame,
+  sanitizeAccessCode,
 } from './fotolink-types';
 
 export { isFirebaseConfigured };
@@ -313,6 +316,8 @@ interface FirestoreEventDoc {
   category: string;
   coverFile: string | null;
   coverSizeBytes?: number;
+  packFrame?: PackFrameId;
+  accessCode?: string | null;
   pricePerPhoto: number;
   discountTiers: DiscountTier[];
   photoCount: number;
@@ -428,6 +433,8 @@ function buildEventSummary(
     date: string;
     category: string;
     coverFile: string | null;
+    packFrame?: PackFrameId;
+    accessCode?: string | null;
     pricePerPhoto: number;
     discountTiers: DiscountTier[];
     photoCount: number;
@@ -447,12 +454,16 @@ function buildEventSummary(
         )}`
       : null;
 
+  const cleanAccessCode = sanitizeAccessCode(ev.accessCode);
+
   const summary: PublicEventSummary = {
     id: ev.id,
     name: ev.name,
     date: ev.date,
     category: ev.category,
     coverUrl,
+    packFrame: normalizePackFrame(ev.packFrame),
+    isPrivate: Boolean(cleanAccessCode),
     pricePerPhoto: ev.pricePerPhoto,
     discountTiers: ev.discountTiers,
     photoCount: ev.photoCount,
@@ -462,6 +473,7 @@ function buildEventSummary(
 
   if (includeAdminMetrics) {
     const paid = paidOrdersForEvent || [];
+    summary.accessCode = cleanAccessCode;
     summary.soldPhotosCount = paid.reduce((acc, o) => acc + o.photoIds.length, 0);
     summary.revenueBrl = Number(paid.reduce((acc, o) => acc + o.total, 0).toFixed(2));
     summary.storageBytes = ev.totalStorageBytes;
@@ -735,6 +747,8 @@ export async function listEvents(options: {
         date: ev.date,
         category: ev.category,
         coverFile: ev.coverFile,
+        packFrame: ev.packFrame,
+        accessCode: ev.accessCode,
         pricePerPhoto: ev.pricePerPhoto,
         discountTiers: ev.discountTiers,
         photoCount: ev.photos.length,
@@ -770,6 +784,20 @@ export async function listEvents(options: {
   return { events, categories, stats };
 }
 
+export async function getEventAccessCode(eventId: string): Promise<string | null> {
+  if (!isSafeId(eventId)) return null;
+  if (isFirebaseConfigured()) {
+    const db = getFirestoreDb();
+    const snap = await db.collection(COL_EVENTS).doc(eventId).get();
+    if (!snap.exists) return null;
+    const data = snap.data() as FirestoreEventDoc;
+    return sanitizeAccessCode(data.accessCode);
+  }
+  const db = readLocalDatabase();
+  const ev = db.events.find((e) => e.id === eventId);
+  return ev ? sanitizeAccessCode(ev.accessCode) : null;
+}
+
 export async function getEventWithPhotos(
   eventId: string,
   options: {
@@ -777,6 +805,7 @@ export async function getEventWithPhotos(
     limit?: number;
     ids?: string[] | null;
     includeAdminMetrics?: boolean;
+    metadataOnly?: boolean;
   }
 ): Promise<{
   event: PublicEventSummary;
@@ -807,6 +836,18 @@ export async function getEventWithPhotos(
       : undefined;
 
     const summary = buildEventSummary(evDoc, paidOrders, includeAdminMetrics);
+    if (options.metadataOnly) {
+      return {
+        event: summary,
+        photos: [],
+        pagination: {
+          page: 1,
+          limit: 48,
+          totalPhotos: summary.photoCount,
+          totalPages: 1,
+        },
+      };
+    }
     const photosCol = eventRef.collection('photos');
 
     // Mode 1: Specific IDs hydration (for cart & facial matches across pages)
@@ -891,6 +932,8 @@ export async function getEventWithPhotos(
       date: event.date,
       category: event.category,
       coverFile: event.coverFile,
+      packFrame: event.packFrame,
+      accessCode: event.accessCode,
       pricePerPhoto: event.pricePerPhoto,
       discountTiers: event.discountTiers,
       photoCount: event.photos.length,
@@ -904,6 +947,19 @@ export async function getEventWithPhotos(
     paidOrders,
     includeAdminMetrics
   );
+
+  if (options.metadataOnly) {
+    return {
+      event: summary,
+      photos: [],
+      pagination: {
+        page: 1,
+        limit: 48,
+        totalPhotos: summary.photoCount,
+        totalPages: 1,
+      },
+    };
+  }
 
   if (options.ids !== null && options.ids !== undefined) {
     const photoMap = new Map(event.photos.map((p) => [p.id, p]));
@@ -1006,6 +1062,8 @@ export async function createEvent(input: {
   name: string;
   date: string;
   category: string;
+  packFrame?: PackFrameId;
+  accessCode?: string | null;
   pricePerPhoto: number;
   discountTiers: DiscountTier[];
   coverBuffer?: Buffer | null;
@@ -1016,6 +1074,8 @@ export async function createEvent(input: {
   const now = new Date().toISOString();
   const coverFile = input.coverBuffer ? `cover${input.coverExt || '.jpg'}` : null;
   const coverSize = input.coverBuffer ? input.coverBuffer.length : 0;
+  const packFrame = normalizePackFrame(input.packFrame);
+  const accessCode = sanitizeAccessCode(input.accessCode);
 
   if (isFirebaseConfigured()) {
     if (input.coverBuffer && coverFile) {
@@ -1033,6 +1093,8 @@ export async function createEvent(input: {
       category: input.category,
       coverFile,
       coverSizeBytes: coverSize,
+      packFrame,
+      accessCode,
       pricePerPhoto: input.pricePerPhoto,
       discountTiers: input.discountTiers,
       photoCount: 0,
@@ -1059,6 +1121,8 @@ export async function createEvent(input: {
     date: input.date,
     category: input.category,
     coverFile,
+    packFrame,
+    accessCode,
     pricePerPhoto: input.pricePerPhoto,
     discountTiers: input.discountTiers,
     photos: [],
@@ -1088,6 +1152,8 @@ export async function updateEvent(
     name?: string;
     date?: string;
     category?: string;
+    packFrame?: PackFrameId;
+    accessCode?: string | null;
     pricePerPhoto?: number;
     discountTiers?: DiscountTier[];
     coverBuffer?: Buffer | null;
@@ -1112,6 +1178,10 @@ export async function updateEvent(
     if (input.name) updates.name = input.name;
     if (input.date) updates.date = input.date;
     if (input.category) updates.category = input.category;
+    if (input.packFrame) updates.packFrame = normalizePackFrame(input.packFrame);
+    if (input.accessCode !== undefined) {
+      updates.accessCode = sanitizeAccessCode(input.accessCode);
+    }
     if (typeof input.pricePerPhoto === 'number') updates.pricePerPhoto = input.pricePerPhoto;
     if (input.discountTiers) updates.discountTiers = input.discountTiers;
 
@@ -1157,6 +1227,10 @@ export async function updateEvent(
   if (input.name) event.name = input.name;
   if (input.date) event.date = input.date;
   if (input.category) event.category = input.category;
+  if (input.packFrame) event.packFrame = normalizePackFrame(input.packFrame);
+  if (input.accessCode !== undefined) {
+    event.accessCode = sanitizeAccessCode(input.accessCode);
+  }
   if (typeof input.pricePerPhoto === 'number') event.pricePerPhoto = input.pricePerPhoto;
   if (input.discountTiers) event.discountTiers = input.discountTiers;
 

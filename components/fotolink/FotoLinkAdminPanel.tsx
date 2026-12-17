@@ -8,10 +8,13 @@ import {
   HardDrive,
   ImagePlus,
   Images,
+  Lock,
   Percent,
   Plus,
+  RefreshCw,
   ScanFace,
   ShoppingBag,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -19,12 +22,17 @@ import {
 import {
   DiscountTier,
   FOTOLINK_CATEGORIES,
+  FOTOLINK_PACK_FRAMES,
+  PackFrameId,
   PublicEventSummary,
   PublicPhotoItem,
   formatBytes,
   formatCurrencyBRL,
   formatEventDateBR,
+  normalizePackFrame,
+  sanitizeAccessCode,
 } from '@/lib/fotolink-types';
+import { PACK_PHOTO_WINDOW_STYLE } from '@/components/fotolink/StickerPackEventCard';
 import { generateWatermarkedPreviewLocally } from '@/lib/fotolink-watermark';
 import { ensureFaceModelsLoaded, extractAllFaceDescriptors } from '@/lib/fotolink-face';
 import { playUiSoundEffect } from '@/lib/sound-effects';
@@ -73,6 +81,10 @@ export default function FotoLinkAdminPanel({
   ]);
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
+  const [packFrame, setPackFrame] = useState<PackFrameId>('pack1');
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [accessCode, setAccessCode] = useState('');
+  const [missingPackFrames, setMissingPackFrames] = useState<Record<string, boolean>>({});
 
   // Photos manager state
   const [managingEvent, setManagingEvent] = useState<PublicEventSummary | null>(null);
@@ -112,6 +124,9 @@ export default function FotoLinkAdminPanel({
     setDiscountTiers([{ id: `tier_${Date.now()}`, minPhotos: 5, discountPercent: 25 }]);
     setCoverFile(null);
     setCoverPreviewUrl(null);
+    setPackFrame('pack1');
+    setIsPrivate(false);
+    setAccessCode('');
     setFeedbackMsg(null);
     setTab('form');
   };
@@ -127,8 +142,17 @@ export default function FotoLinkAdminPanel({
     );
     setCoverFile(null);
     setCoverPreviewUrl(ev.coverUrl);
+    setPackFrame(normalizePackFrame(ev.packFrame));
+    setIsPrivate(Boolean(ev.isPrivate));
+    setAccessCode(ev.accessCode || '');
     setFeedbackMsg(null);
     setTab('form');
+  };
+
+  const generateRandomPin = () => {
+    const num = Math.floor(10000 + Math.random() * 90000);
+    setAccessCode(String(num));
+    playUiSoundEffect('feedback-step');
   };
 
   const loadEventPhotos = async (ev: PublicEventSummary) => {
@@ -201,6 +225,12 @@ export default function FotoLinkAdminPanel({
       return;
     }
 
+    const cleanPin = isPrivate ? sanitizeAccessCode(accessCode) : null;
+    if (isPrivate && !cleanPin) {
+      notify('error', 'Para evento privado, informe uma senha numérica de exatamente 5 dígitos.');
+      return;
+    }
+
     setBusyAction('save');
     try {
       const formData = new FormData();
@@ -208,6 +238,9 @@ export default function FotoLinkAdminPanel({
       formData.append('date', date);
       formData.append('category', category.trim() || 'Eventos');
       formData.append('pricePerPhoto', String(Number(pricePerPhoto.replace(',', '.')) || 0));
+      formData.append('packFrame', packFrame);
+      formData.append('isPrivate', isPrivate ? 'true' : 'false');
+      formData.append('accessCode', cleanPin || '');
       formData.append(
         'discountTiers',
         JSON.stringify(
@@ -745,6 +778,17 @@ export default function FotoLinkAdminPanel({
                             <span className="text-[10px] uppercase tracking-[0.2em] px-2.5 py-0.5 rounded-full border border-white/15 text-white/65">
                               {ev.category}
                             </span>
+                            <span className="text-[10px] uppercase tracking-[0.16em] px-2 py-0.5 rounded-full bg-sky-500/12 border border-sky-400/25 text-sky-200/85">
+                              {FOTOLINK_PACK_FRAMES.find(
+                                (f) => f.id === normalizePackFrame(ev.packFrame)
+                              )?.label || 'Pack 1'}
+                            </span>
+                            {ev.isPrivate && (
+                              <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.14em] px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-200">
+                                <Lock className="w-2.5 h-2.5" />
+                                <span>Privado • {ev.accessCode || '•••••'}</span>
+                              </span>
+                            )}
                             <span className="text-[11.5px] text-white/45">
                               {formatEventDateBR(ev.date)}
                             </span>
@@ -823,38 +867,61 @@ export default function FotoLinkAdminPanel({
           {/* TAB 2: CREATE / EDIT EVENT FORM */}
           {tab === 'form' && (
             <form onSubmit={handleSaveEvent} className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Cover Upload */}
-              <div className="flex flex-col gap-2">
+              {/* Live Sticker Pack Preview + Cover Upload */}
+              <div className="flex flex-col gap-2.5 items-center lg:items-start">
                 <label className="text-[11px] uppercase tracking-[0.18em] text-white/55">
-                  Foto de Capa (2:3)
+                  Capa no Pacote ({FOTOLINK_PACK_FRAMES.find((f) => f.id === packFrame)?.label})
                 </label>
                 <div
                   onClick={() => coverInputRef.current?.click()}
-                  className="relative aspect-[2/3] w-full max-w-[260px] rounded-[18px] border border-dashed border-white/20 bg-white/[0.03] hover:bg-white/[0.06] overflow-hidden flex flex-col items-center justify-center cursor-pointer transition-colors group"
+                  className="relative aspect-[1752/2336] w-full max-w-[260px] rounded-[20px] border border-dashed border-white/20 bg-white/[0.025] hover:bg-white/[0.05] overflow-hidden flex items-center justify-center cursor-pointer transition-colors group"
                 >
-                  {coverPreviewUrl ? (
-                    <>
+                  {/* Photo seated inside the exact 850x1350 cutout */}
+                  <div
+                    className="absolute z-10 overflow-hidden bg-[#0a0a0e] flex items-center justify-center"
+                    style={PACK_PHOTO_WINDOW_STYLE}
+                  >
+                    {coverPreviewUrl ? (
                       <img
                         src={coverPreviewUrl}
                         alt="Capa do evento"
                         className="w-full h-full object-cover"
                       />
-                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center gap-2 transition-opacity">
-                        <ImagePlus className="w-6 h-6 text-white" />
-                        <span className="text-[11px] uppercase tracking-[0.18em]">
-                          Trocar Capa
+                    ) : (
+                      <div className="flex flex-col items-center gap-2 px-3 text-center text-white/50">
+                        <ImagePlus className="w-6 h-6 stroke-[1.4]" />
+                        <span className="text-[10px] uppercase tracking-[0.16em]">
+                          Escolher Capa
                         </span>
                       </div>
-                    </>
-                  ) : (
-                    <div className="flex flex-col items-center gap-2.5 px-4 text-center text-white/50">
-                      <ImagePlus className="w-7 h-7 stroke-[1.4]" />
-                      <span className="text-[11.5px] uppercase tracking-[0.18em]">
-                        Escolher Foto de Capa
-                      </span>
-                    </div>
+                    )}
+                  </div>
+
+                  {/* Selected packX.png frame overlay */}
+                  {!missingPackFrames[packFrame] && (
+                    <img
+                      src={`/fotolink/frames/${packFrame}.png`}
+                      alt=""
+                      aria-hidden="true"
+                      draggable={false}
+                      onError={() =>
+                        setMissingPackFrames((prev) => ({ ...prev, [packFrame]: true }))
+                      }
+                      className="pointer-events-none relative z-20 w-full h-full object-contain select-none"
+                    />
                   )}
+
+                  {/* Hover overlay to replace cover */}
+                  <div className="absolute inset-0 z-30 bg-black/55 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center gap-2 transition-opacity">
+                    <ImagePlus className="w-6 h-6 text-white" />
+                    <span className="text-[11px] uppercase tracking-[0.18em]">
+                      {coverPreviewUrl ? 'Trocar Capa' : 'Escolher Capa'}
+                    </span>
+                  </div>
                 </div>
+                <p className="text-[11px] text-white/40 text-center lg:text-left max-w-[260px]">
+                  Clique no pacote acima para escolher ou trocar a foto de capa.
+                </p>
                 <input
                   ref={coverInputRef}
                   type="file"
@@ -925,6 +992,146 @@ export default function FotoLinkAdminPanel({
                       className="h-12 px-4 rounded-[14px] bg-white/[0.06] border border-white/15 text-[15px] text-white outline-none focus:border-white/55"
                     />
                   </div>
+                </div>
+
+                {/* Visual do Pacote (pack1.png .. pack5.png) */}
+                <div className="rounded-[18px] border border-white/12 bg-white/[0.03] p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-3 mb-3">
+                    <div>
+                      <h3 className="text-[12px] uppercase tracking-[0.2em] text-white/85 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-sky-300" />
+                        <span>Visual do Pacote</span>
+                      </h3>
+                      <p className="text-[12px] text-white/45 mt-0.5">
+                        Escolha qual moldura (pack1.png até pack5.png) será usada neste evento.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-5 gap-2.5">
+                    {FOTOLINK_PACK_FRAMES.map((frame) => {
+                      const active = packFrame === frame.id;
+                      const thumbMissing = Boolean(missingPackFrames[frame.id]);
+                      return (
+                        <button
+                          key={frame.id}
+                          type="button"
+                          onClick={() => {
+                            setPackFrame(frame.id);
+                            playUiSoundEffect('feedback-step');
+                          }}
+                          className={`group relative rounded-[14px] p-2 border transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
+                            active
+                              ? 'border-white bg-white/12 shadow-[0_8px_24px_rgba(255,255,255,0.14)]'
+                              : 'border-white/12 bg-black/35 hover:border-white/35 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <div className="relative w-full aspect-[1752/2336] rounded-[8px] overflow-hidden bg-black/50 flex items-center justify-center">
+                            {!thumbMissing ? (
+                              <img
+                                src={frame.src}
+                                alt={frame.label}
+                                draggable={false}
+                                onError={() =>
+                                  setMissingPackFrames((prev) => ({
+                                    ...prev,
+                                    [frame.id]: true,
+                                  }))
+                                }
+                                className="w-full h-full object-contain"
+                              />
+                            ) : (
+                              <span className="text-[9.5px] uppercase tracking-[0.12em] text-white/35 text-center px-1">
+                                {frame.id}.png
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={`text-[10px] uppercase tracking-[0.14em] ${
+                              active ? 'text-white font-semibold' : 'text-white/55'
+                            }`}
+                          >
+                            {frame.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Optional 5-Digit Private Event Password */}
+                <div className="rounded-[18px] border border-white/12 bg-white/[0.03] p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <h3 className="text-[12px] uppercase tracking-[0.2em] text-white/85 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-amber-300" />
+                        <span>Ensaio Privado (Senha de 5 dígitos)</span>
+                      </h3>
+                      <p className="text-[12px] text-white/45 mt-0.5">
+                        Opcional: ative para exigir uma senha numérica de 5 dígitos antes de abrir as
+                        fotos.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isPrivate}
+                      onClick={() => {
+                        const next = !isPrivate;
+                        setIsPrivate(next);
+                        if (next && !sanitizeAccessCode(accessCode)) {
+                          const num = Math.floor(10000 + Math.random() * 90000);
+                          setAccessCode(String(num));
+                        }
+                        playUiSoundEffect('feedback-step');
+                      }}
+                      className={`relative w-12 h-7 rounded-full border transition-colors shrink-0 cursor-pointer ${
+                        isPrivate
+                          ? 'bg-white border-white'
+                          : 'bg-white/10 border-white/20 hover:bg-white/15'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full transition-transform duration-200 ${
+                          isPrivate
+                            ? 'translate-x-[22px] bg-black'
+                            : 'translate-x-[3px] bg-white/75'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {isPrivate && (
+                    <div className="mt-4 pt-4 border-t border-white/10 flex flex-wrap items-center gap-3">
+                      <div className="flex-1 min-w-[180px]">
+                        <label className="block text-[10px] uppercase tracking-[0.18em] text-white/50 mb-1.5">
+                          Senha de 5 Números
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          maxLength={5}
+                          placeholder="00000"
+                          value={accessCode}
+                          onChange={(e) =>
+                            setAccessCode(e.target.value.replace(/\D/g, '').slice(0, 5))
+                          }
+                          className="w-full h-11 px-4 rounded-[12px] bg-black/55 border border-white/20 text-[18px] font-semibold tracking-[0.35em] text-white placeholder:text-white/25 outline-none focus:border-white/60"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={generateRandomPin}
+                        className="mt-5 h-11 px-4 rounded-[12px] border border-white/20 bg-white/[0.06] hover:bg-white/15 text-[11px] uppercase tracking-[0.16em] text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Gerar</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Unlimited Progressive Discount Tiers */}

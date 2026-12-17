@@ -13,6 +13,7 @@ import {
   Expand,
   Images,
   Loader2,
+  Lock,
   ScanFace,
   ShoppingBag,
   User,
@@ -97,7 +98,7 @@ export default function FotoLinkEventGalleryPage({
   const { eventId } = use(params);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const galleryTopRef = useRef<HTMLDivElement | null>(null);
-  const [scrollY, setScrollY] = useState(0);
+  const heroParallaxRef = useRef<HTMLDivElement | null>(null);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -116,6 +117,18 @@ export default function FotoLinkEventGalleryPage({
   const [loading, setLoading] = useState(true);
   const [pageLoading, setPageLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Private event 5-digit PIN lock state
+  const [locked, setLocked] = useState(false);
+  const [unlockNonce, setUnlockNonce] = useState(0);
+  const [pinDigits, setPinDigits] = useState<string[]>(['', '', '', '', '']);
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const pinInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  // Mobile-only 1:1 scroll-driven photo slide refs (stationary slots + transformed cards)
+  const photoSlotRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const photoSlideRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   // Selected photo IDs (cart) persisted in localStorage per event
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -171,12 +184,15 @@ export default function FotoLinkEventGalleryPage({
     fetchAuth();
   }, [fetchAuth]);
 
-  // Reset pagination when navigating to a different event
+  // Reset pagination & lock state when navigating to a different event
   useEffect(() => {
     hasLoadedInitialEventRef.current = false;
     setCurrentPage(1);
     setPhotoCacheById({});
     setPagePhotos([]);
+    setLocked(false);
+    setPinDigits(['', '', '', '', '']);
+    setUnlockError(null);
     setLoading(true);
     setError(null);
   }, [eventId]);
@@ -204,6 +220,19 @@ export default function FotoLinkEventGalleryPage({
         if (!mounted) return;
 
         setEvent(data.event);
+
+        if (data.locked === true) {
+          setLocked(true);
+          setPagePhotos([]);
+          setTotalPhotosCount(
+            typeof data.event?.photoCount === 'number' ? data.event.photoCount : 0
+          );
+          setTotalPages(1);
+          hasLoadedInitialEventRef.current = true;
+          return;
+        }
+
+        setLocked(false);
         const loadedPhotos: PublicPhotoItem[] = Array.isArray(data.photos) ? data.photos : [];
         setPagePhotos(loadedPhotos);
         mergePhotosIntoCache(loadedPhotos);
@@ -242,10 +271,11 @@ export default function FotoLinkEventGalleryPage({
     return () => {
       mounted = false;
     };
-  }, [currentPage, eventId, faceFilterActive, mergePhotosIntoCache]);
+  }, [currentPage, eventId, faceFilterActive, mergePhotosIntoCache, unlockNonce]);
 
-  // Hydrate persisted cart selection across ALL pages via ?ids=...
+  // Hydrate persisted cart selection across ALL pages via ?ids=... (skip while locked)
   useEffect(() => {
+    if (locked) return;
     let mounted = true;
     setCartHydrated(false);
 
@@ -290,7 +320,7 @@ export default function FotoLinkEventGalleryPage({
     return () => {
       mounted = false;
     };
-  }, [cartStorageKey, eventId, mergePhotosIntoCache]);
+  }, [cartStorageKey, eventId, locked, mergePhotosIntoCache, unlockNonce]);
 
   // Persist cart to localStorage
   useEffect(() => {
@@ -302,18 +332,24 @@ export default function FotoLinkEventGalleryPage({
     }
   }, [cartHydrated, cartStorageKey, selectedIds]);
 
-  // Smooth scroll parallax inside container
+  // Zero-re-render DOM-only parallax for the compact event hero banner
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
     let raf = 0;
+    const updateHero = () => {
+      raf = 0;
+      const heroEl = heroParallaxRef.current;
+      if (!heroEl) return;
+      const y = Math.min(140, el.scrollTop * 0.25) * 0.35;
+      heroEl.style.transform = `translate3d(0px, ${y.toFixed(1)}px, 0px) scale(1.06)`;
+    };
     const onScroll = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => setScrollY(el.scrollTop));
+      if (!raf) raf = requestAnimationFrame(updateHero);
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
       el.removeEventListener('scroll', onScroll);
     };
   }, []);
@@ -549,14 +585,269 @@ export default function FotoLinkEventGalleryPage({
     [displayedPhotos, selectedPhotos]
   );
 
+  // Unlock private event with 5-digit PIN
+  const handleUnlockSubmit = useCallback(
+    async (explicitCode?: string) => {
+      const code = (explicitCode ?? pinDigits.join('')).replace(/\D/g, '').slice(0, 5);
+      if (code.length !== 5) {
+        setUnlockError('Digite os 5 números da senha.');
+        return;
+      }
+      setUnlocking(true);
+      setUnlockError(null);
+      try {
+        const res = await fetch(
+          `/api/fotolink/events/${encodeURIComponent(eventId)}/unlock`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          playUiSoundEffect('accordion-close');
+          setUnlockError(data?.error || 'Senha incorreta. Tente novamente.');
+          setPinDigits(['', '', '', '', '']);
+          setTimeout(() => pinInputRefs.current[0]?.focus(), 30);
+          return;
+        }
+        playUiSoundEffect('accordion-open');
+        setLocked(false);
+        setUnlockError(null);
+        setUnlockNonce((n) => n + 1);
+      } catch {
+        setUnlockError('Erro de conexão ao verificar senha.');
+      } finally {
+        setUnlocking(false);
+      }
+    },
+    [eventId, pinDigits]
+  );
+
+  const handlePinDigitChange = useCallback(
+    (index: number, rawValue: string) => {
+      const digitsOnly = rawValue.replace(/\D/g, '');
+      setUnlockError(null);
+
+      if (digitsOnly.length > 1) {
+        const next = ['', '', '', '', ''];
+        for (let i = 0; i < 5 && i < digitsOnly.length; i++) {
+          next[i] = digitsOnly[i];
+        }
+        setPinDigits(next);
+        const focusIdx = Math.min(4, digitsOnly.length);
+        pinInputRefs.current[focusIdx]?.focus();
+        if (digitsOnly.length >= 5) {
+          void handleUnlockSubmit(next.join(''));
+        }
+        return;
+      }
+
+      const char = digitsOnly.slice(-1);
+      setPinDigits((prev) => {
+        const next = [...prev];
+        next[index] = char;
+        if (char && index < 4) {
+          setTimeout(() => pinInputRefs.current[index + 1]?.focus(), 0);
+        } else if (char && index === 4 && next.every((d) => d.length === 1)) {
+          setTimeout(() => void handleUnlockSubmit(next.join('')), 30);
+        }
+        return next;
+      });
+    },
+    [handleUnlockSubmit]
+  );
+
+  const handlePinKeyDown = useCallback(
+    (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === 'Backspace' && !pinDigits[index] && index > 0) {
+        e.preventDefault();
+        setPinDigits((prev) => {
+          const next = [...prev];
+          next[index - 1] = '';
+          return next;
+        });
+        pinInputRefs.current[index - 1]?.focus();
+      } else if (e.key === 'ArrowLeft' && index > 0) {
+        pinInputRefs.current[index - 1]?.focus();
+      } else if (e.key === 'ArrowRight' && index < 4) {
+        pinInputRefs.current[index + 1]?.focus();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        void handleUnlockSubmit();
+      }
+    },
+    [handleUnlockSubmit, pinDigits]
+  );
+
+  // Mobile-only (< 640px) silky-smooth scroll-driven left/right slide animation.
+  // Uses smootherstep easing + frame-rate-independent micro-damping so cards glide
+  // effortlessly without harsh starts/stops, track scroll speed naturally, freeze
+  // right where the user stops, and reverse seamlessly when scrolling up.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || locked) return;
+
+    const count = displayedPhotos.length;
+    photoSlotRefs.current.length = count;
+    photoSlideRefs.current.length = count;
+
+    const currentValues = new Float32Array(count);
+    const initialized = new Uint8Array(count);
+    const lastApplied = new Float32Array(count).fill(-1);
+
+    let rafId = 0;
+    let lastTime = 0;
+
+    const smootherstep = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+
+    const step = (now: number, snapImmediate = false) => {
+      rafId = 0;
+      const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
+      const slots = photoSlotRefs.current;
+      const slides = photoSlideRefs.current;
+
+      if (!isMobile) {
+        for (let i = 0; i < slides.length; i++) {
+          const slide = slides[i];
+          if (slide && (slide.style.transform || slide.style.opacity)) {
+            slide.style.transform = '';
+            slide.style.opacity = '';
+          }
+          lastApplied[i] = -1;
+          initialized[i] = 0;
+        }
+        return;
+      }
+
+      const dt = lastTime > 0 ? Math.min(0.05, (now - lastTime) / 1000) : 0.016;
+      lastTime = now;
+      // Fast responsive exponential damping (~85ms settle) -> silky smooth yet locked to scroll
+      const followFactor = snapImmediate ? 1 : 1 - Math.exp(-dt * 20);
+
+      const containerRect = container.getBoundingClientRect();
+      const vTop = containerRect.top;
+      const vBottom = containerRect.bottom;
+
+      // Pass 1: batch layout reads
+      const targets = new Float32Array(count);
+      const widths = new Float32Array(count);
+      const valid = new Uint8Array(count);
+
+      for (let i = 0; i < count; i++) {
+        const slot = slots[i];
+        if (!slot) continue;
+        const rect = slot.getBoundingClientRect();
+        const h = rect.height;
+        const w = rect.width;
+        if (h <= 0 || w <= 0) continue;
+
+        valid[i] = 1;
+        widths[i] = w;
+
+        // Completely far off-screen: target = 1 without wasted math
+        if (rect.bottom < vTop - h * 0.5 || rect.top > vBottom + h * 0.5) {
+          targets[i] = 1;
+          continue;
+        }
+
+        const halfH = h * 0.5;
+        const centerY = rect.top + halfH;
+        // Slightly generous travel distance (0.68 * h) for a graceful, unhurried glide
+        const travel = h * 0.68;
+
+        // Top exit: starts smoothly around half-photo leaving the top edge
+        const topRaw =
+          centerY < vTop + h * 0.08
+            ? Math.min(1, Math.max(0, (vTop + h * 0.08 - centerY) / travel))
+            : 0;
+
+        // Bottom entry: glides smoothly from left/right edge into center as the photo enters
+        const bottomRaw =
+          rect.bottom > vBottom - h * 0.08
+            ? Math.min(1, Math.max(0, (rect.bottom - (vBottom - h * 0.08)) / travel))
+            : 0;
+
+        targets[i] = topRaw > bottomRaw ? topRaw : bottomRaw;
+      }
+
+      // Pass 2: smooth damping + GPU transform writes (zero React re-renders)
+      let needsAnotherFrame = false;
+
+      for (let i = 0; i < count; i++) {
+        if (!valid[i]) continue;
+        const slide = slides[i];
+        if (!slide) continue;
+
+        const target = targets[i];
+        let curr: number;
+
+        if (!initialized[i] || snapImmediate) {
+          curr = target;
+          initialized[i] = 1;
+        } else {
+          const prev = currentValues[i];
+          const diff = target - prev;
+          if (Math.abs(diff) < 0.0012) {
+            curr = target;
+          } else {
+            curr = prev + diff * followFactor;
+            needsAnotherFrame = true;
+          }
+        }
+        currentValues[i] = curr;
+
+        // Skip redundant style writes if unchanged
+        if (Math.abs(curr - lastApplied[i]) < 0.0006) continue;
+        lastApplied[i] = curr;
+
+        if (curr <= 0.001) {
+          slide.style.transform = 'translate3d(0px, 0px, 0px) scale(1)';
+          slide.style.opacity = '1';
+        } else {
+          const eased = smootherstep(Math.min(1, Math.max(0, curr)));
+          const dir = i % 2 === 0 ? -1 : 1; // left column <-> left, right column <-> right
+          const shiftX = dir * eased * widths[i] * 0.68;
+          const rotDeg = dir * eased * 3.4;
+          const scale = 1 - eased * 0.055;
+          const opacity = 1 - eased * 0.44;
+          slide.style.transform = `translate3d(${shiftX.toFixed(1)}px, 0px, 0px) rotate(${rotDeg.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
+          slide.style.opacity = opacity.toFixed(3);
+        }
+      }
+
+      if (needsAnotherFrame) {
+        rafId = requestAnimationFrame((t) => step(t, false));
+      } else {
+        lastTime = 0;
+      }
+    };
+
+    const kickLoop = () => {
+      if (!rafId) {
+        rafId = requestAnimationFrame((t) => step(t, false));
+      }
+    };
+
+    // Snap immediately on mount/page load, then smoothly animate all subsequent scroll frames
+    rafId = requestAnimationFrame((t) => step(t, true));
+    container.addEventListener('scroll', kickLoop, { passive: true });
+    window.addEventListener('resize', kickLoop, { passive: true });
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      container.removeEventListener('scroll', kickLoop);
+      window.removeEventListener('resize', kickLoop);
+    };
+  }, [displayedPhotos, locked]);
+
   const rangeStart = activeTotalCount === 0 ? 0 : (currentPage - 1) * PHOTOS_PER_PAGE + 1;
   const rangeEnd = Math.min(activeTotalCount, currentPage * PHOTOS_PER_PAGE);
   const paginationItems = useMemo(
     () => buildPaginationItems(currentPage, activeTotalPages),
     [activeTotalPages, currentPage]
   );
-
-  const heroParallaxY = Math.min(140, scrollY * 0.25);
 
   return (
     <main
@@ -572,7 +863,7 @@ export default function FotoLinkEventGalleryPage({
         currentPage="fotolink"
         rightSlot={
           <div className="pointer-events-auto flex items-center gap-2">
-            {event && (
+            {event && !locked && (
               <button
                 type="button"
                 onClick={() => {
@@ -669,16 +960,114 @@ export default function FotoLinkEventGalleryPage({
                 Ver Eventos
               </Link>
             </div>
+          ) : locked ? (
+            /* Private Event 5-Digit PIN Lock Gate */
+            <section className="relative max-w-md mx-auto mt-4 sm:mt-10 rounded-[28px] overflow-hidden border border-white/15 bg-[#0a0a0e] shadow-[0_28px_90px_rgba(0,0,0,0.85)]">
+              {event.coverUrl && (
+                <div aria-hidden="true" className="absolute inset-0">
+                  <img
+                    src={event.coverUrl}
+                    alt=""
+                    draggable={false}
+                    className="w-full h-full object-cover opacity-20 blur-md scale-110 pointer-events-none select-none"
+                  />
+                </div>
+              )}
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-b from-black/75 via-black/85 to-[#08080b]/95"
+              />
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleUnlockSubmit();
+                }}
+                className="relative z-10 px-6 py-8 sm:px-8 sm:py-10 flex flex-col items-center text-center"
+              >
+                <div className="w-14 h-14 rounded-full border border-white/20 bg-white/[0.07] backdrop-blur-md flex items-center justify-center mb-4 shadow-[0_12px_30px_rgba(0,0,0,0.5)]">
+                  <Lock className="w-6 h-6 text-white/90" />
+                </div>
+
+                <span className="px-3 py-1 rounded-full bg-white/[0.07] border border-white/15 text-[9.5px] uppercase tracking-[0.22em] text-white/70 mb-2.5">
+                  Ensaio Privado • {event.category}
+                </span>
+
+                <h1
+                  className="text-[28px] sm:text-[34px] leading-[1.08] font-normal text-white tracking-[0.02em]"
+                  style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
+                >
+                  {event.name}
+                </h1>
+
+                <p className="mt-2.5 text-[13px] text-white/55 max-w-xs leading-relaxed">
+                  Digite a senha numérica de 5 dígitos para liberar o acesso às fotos deste
+                  ensaio.
+                </p>
+
+                {/* 5 Numeric PIN Input Boxes */}
+                <div className="mt-7 flex items-center justify-center gap-2.5 sm:gap-3">
+                  {pinDigits.map((digit, idx) => (
+                    <input
+                      key={idx}
+                      ref={(el) => {
+                        pinInputRefs.current[idx] = el;
+                      }}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      autoComplete="one-time-code"
+                      maxLength={5}
+                      value={digit}
+                      disabled={unlocking}
+                      aria-label={`Dígito ${idx + 1} da senha`}
+                      onChange={(e) => handlePinDigitChange(idx, e.target.value)}
+                      onKeyDown={(e) => handlePinKeyDown(idx, e)}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className={`w-12 h-14 sm:w-13 sm:h-15 rounded-[14px] text-center text-[22px] font-semibold text-white bg-white/[0.07] border outline-none transition-all select-text ${
+                        unlockError
+                          ? 'border-red-400/70 focus:border-red-400'
+                          : digit
+                            ? 'border-white/60 bg-white/[0.11]'
+                            : 'border-white/18 focus:border-white/65 focus:bg-white/[0.1]'
+                      }`}
+                    />
+                  ))}
+                </div>
+
+                {unlockError && (
+                  <p className="mt-4 text-[12.5px] text-red-300 bg-red-500/10 border border-red-400/25 rounded-[10px] px-3.5 py-2 w-full">
+                    {unlockError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={unlocking || pinDigits.join('').length < 5}
+                  className="mt-6 w-full h-12 rounded-full bg-white text-black hover:bg-white/90 active:scale-[0.98] disabled:opacity-40 text-[11.5px] font-semibold uppercase tracking-[0.22em] inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  {unlocking ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Verificando...</span>
+                    </>
+                  ) : (
+                    <span>Acessar Ensaio</span>
+                  )}
+                </button>
+              </form>
+            </section>
           ) : (
             <div className="flex flex-col gap-4 sm:gap-6">
               {/* Compact Event Info Card (Category, Name, Price) */}
               <section className="relative rounded-[18px] overflow-hidden border border-white/12 bg-[#0b0b0e] shadow-[0_14px_40px_rgba(0,0,0,0.65)]">
                 {event.coverUrl && (
                   <div
+                    ref={heroParallaxRef}
                     aria-hidden="true"
                     className="absolute inset-0 will-change-transform"
                     style={{
-                      transform: `translate3d(0, ${heroParallaxY * 0.35}px, 0) scale(1.06)`,
+                      transform: 'translate3d(0px, 0px, 0px) scale(1.06)',
                     }}
                   >
                     <img
@@ -907,7 +1296,7 @@ export default function FotoLinkEventGalleryPage({
                   )}
 
                   <div
-                    className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5 transition-opacity duration-300 ${
+                    className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5 overflow-x-clip -mx-1 px-1 py-1 transition-opacity duration-300 ${
                       pageLoading ? 'opacity-45 pointer-events-none' : 'opacity-100'
                     }`}
                   >
@@ -916,14 +1305,26 @@ export default function FotoLinkEventGalleryPage({
                     const similarity = similarityByPhotoId[photo.id];
 
                     return (
-                      <article
+                      <div
                         key={photo.id}
-                        className={`group relative aspect-[2/3] rounded-[16px] overflow-hidden bg-[#0c0c10] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                          isSelected
-                            ? 'ring-2 ring-white border border-white shadow-[0_16px_44px_rgba(255,255,255,0.14)] scale-[0.985]'
-                            : 'border border-white/12 hover:border-white/35'
-                        }`}
+                        ref={(el) => {
+                          photoSlotRefs.current[idx] = el;
+                        }}
+                        className="relative"
                       >
+                        <div
+                          ref={(el) => {
+                            photoSlideRefs.current[idx] = el;
+                          }}
+                          className="will-change-transform"
+                        >
+                          <article
+                            className={`group relative aspect-[2/3] rounded-[16px] overflow-hidden bg-[#0c0c10] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                              isSelected
+                                ? 'ring-2 ring-white border border-white shadow-[0_16px_44px_rgba(255,255,255,0.14)] scale-[0.985]'
+                                : 'border border-white/12 hover:border-white/35'
+                            }`}
+                          >
                         {/* Clickable Photo Area -> Opens Lightbox */}
                         <button
                           type="button"
@@ -987,7 +1388,9 @@ export default function FotoLinkEventGalleryPage({
                             No Carrinho
                           </div>
                         )}
-                      </article>
+                          </article>
+                        </div>
+                      </div>
                     );
                   })}
                   </div>
@@ -1067,7 +1470,7 @@ export default function FotoLinkEventGalleryPage({
       </div>
 
       {/* Floating Bottom Cart Bar when 1+ photos selected */}
-      {event && pricing && selectedPhotos.length > 0 && !menuOpen && (
+      {event && !locked && pricing && selectedPhotos.length > 0 && !menuOpen && (
         <div className="fixed bottom-4 sm:bottom-6 inset-x-4 sm:inset-x-8 z-30 flex justify-center pointer-events-none">
           <div className="pointer-events-auto w-full max-w-3xl rounded-[22px] border border-white/22 bg-[#0b0b0f]/92 backdrop-blur-xl px-4 sm:px-6 py-3.5 shadow-[0_24px_70px_rgba(0,0,0,0.92)] flex flex-wrap sm:flex-nowrap items-center justify-between gap-3.5">
             {/* Selected Thumbnails Stack + Pricing Info */}
@@ -1142,7 +1545,7 @@ export default function FotoLinkEventGalleryPage({
       )}
 
       {/* Free Facial Recognition Modal */}
-      {event && (
+      {event && !locked && (
         <FaceSearchModal
           open={faceModalOpen}
           eventId={event.id}
@@ -1155,7 +1558,7 @@ export default function FotoLinkEventGalleryPage({
       )}
 
       {/* Protected Individual Photo Lightbox */}
-      {event && (
+      {event && !locked && (
         <PhotoLightbox
           photos={lightboxPhotosOverride ?? displayedPhotos}
           currentIndex={lightboxIndex}
@@ -1174,7 +1577,7 @@ export default function FotoLinkEventGalleryPage({
       )}
 
       {/* Cart Conference & Checkout Drawer */}
-      {event && (
+      {event && !locked && (
         <CartDrawer
           open={cartOpen}
           event={event}
@@ -1203,6 +1606,10 @@ export default function FotoLinkEventGalleryPage({
         onAuthSuccess={async (loggedUser) => {
           setUser(loggedUser);
           await fetchAuth();
+          if (loggedUser.role === 'admin' && locked) {
+            setLocked(false);
+            setUnlockNonce((n) => n + 1);
+          }
         }}
         onLogout={() => {
           setUser(null);

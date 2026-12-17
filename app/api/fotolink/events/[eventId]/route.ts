@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentSessionUser } from '@/lib/fotolink-auth';
-import { getEventWithPhotos, isSafeId } from '@/lib/fotolink-store';
+import { getCurrentSessionUser, isEventUnlockedInCookies } from '@/lib/fotolink-auth';
+import { getEventAccessCode, getEventWithPhotos, isSafeId } from '@/lib/fotolink-store';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,6 +15,27 @@ export async function GET(
 
   const user = await getCurrentSessionUser();
   const isAdmin = user?.role === 'admin';
+
+  // Enforce optional 5-digit PIN on private shoots for non-admin visitors
+  const requiredCode = await getEventAccessCode(eventId);
+  if (requiredCode && !isAdmin) {
+    const unlocked = await isEventUnlockedInCookies(eventId, requiredCode);
+    if (!unlocked) {
+      const meta = await getEventWithPhotos(eventId, {
+        metadataOnly: true,
+        includeAdminMetrics: false,
+      });
+      if (!meta) {
+        return NextResponse.json({ error: 'Evento não encontrado.' }, { status: 404 });
+      }
+      return NextResponse.json({
+        locked: true,
+        event: meta.event,
+        photos: [],
+        pagination: meta.pagination,
+      });
+    }
+  }
 
   const idsParam = req.nextUrl.searchParams.get('ids');
   const pageParam = req.nextUrl.searchParams.get('page');
@@ -42,5 +63,5 @@ export async function GET(
     return NextResponse.json({ error: 'Evento não encontrado.' }, { status: 404 });
   }
 
-  return NextResponse.json(result);
+  return NextResponse.json({ locked: false, ...result });
 }

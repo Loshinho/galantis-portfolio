@@ -111,6 +111,65 @@
   animation: fotolinkFloatBadge 3.2s ease-in-out infinite;
 }
 
+@keyframes stickerPackFloat {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0) rotate(-0.55deg);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) rotate(0.55deg);
+  }
+}
+
+@keyframes stickerPackFloorShadow {
+  0%, 100% {
+    transform: scaleX(1) scaleY(1);
+    opacity: 0.62;
+  }
+  50% {
+    transform: scaleX(0.88) scaleY(0.84);
+    opacity: 0.36;
+  }
+}
+
+@keyframes stickerPackCellophaneSheen {
+  0% {
+    transform: translate3d(-150%, -18%, 0) rotate(22deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.18;
+  }
+  100% {
+    transform: translate3d(190%, 18%, 0) rotate(22deg);
+    opacity: 0;
+  }
+}
+
+.animate-sticker-pack-float {
+  animation: stickerPackFloat 5.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-sticker-pack-shadow {
+  animation: stickerPackFloorShadow 5.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-sticker-cellophane {
+  animation: stickerPackCellophaneSheen 6.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sticker-pack-float,
+  .animate-sticker-pack-shadow,
+  .animate-sticker-cellophane {
+    animation: none !important;
+  }
+}
+
 /* Keep dark inputs readable even when Chrome/Safari autofills them */
 .fotolink-dark-input:-webkit-autofill,
 .fotolink-dark-input:-webkit-autofill:hover,

@@ -19,12 +19,35 @@ export interface FotoLinkPhoto {
   faceDescriptors?: number[][];
 }
 
+export const FOTOLINK_PACK_FRAMES = [
+  { id: 'pack1', label: 'Pack 1', src: '/fotolink/frames/pack1.png' },
+  { id: 'pack2', label: 'Pack 2', src: '/fotolink/frames/pack2.png' },
+  { id: 'pack3', label: 'Pack 3', src: '/fotolink/frames/pack3.png' },
+  { id: 'pack4', label: 'Pack 4', src: '/fotolink/frames/pack4.png' },
+  { id: 'pack5', label: 'Pack 5', src: '/fotolink/frames/pack5.png' },
+] as const;
+
+export type PackFrameId = (typeof FOTOLINK_PACK_FRAMES)[number]['id'];
+
+export function normalizePackFrame(raw?: string | null): PackFrameId {
+  const cleaned = String(raw || '').trim().toLowerCase();
+  const match = FOTOLINK_PACK_FRAMES.find((f) => f.id === cleaned);
+  return match ? match.id : 'pack1';
+}
+
+export function sanitizeAccessCode(raw?: string | null): string | null {
+  const digits = String(raw || '').replace(/\D/g, '');
+  return digits.length === 5 ? digits : null;
+}
+
 export interface FotoLinkEvent {
   id: string;
   name: string;
   date: string; // YYYY-MM-DD
   category: string;
   coverFile: string | null;
+  packFrame?: PackFrameId;
+  accessCode?: string | null; // Optional 5-digit PIN for private shoots
   pricePerPhoto: number; // BRL
   discountTiers: DiscountTier[];
   photos: FotoLinkPhoto[];
@@ -74,12 +97,15 @@ export interface PublicEventSummary {
   date: string;
   category: string;
   coverUrl: string | null;
+  packFrame: PackFrameId;
+  isPrivate: boolean;
   pricePerPhoto: number;
   discountTiers: DiscountTier[];
   photoCount: number;
   createdAt: string;
   updatedAt: string;
-  // Admin-only optional metrics
+  // Admin-only optional metrics & private PIN
+  accessCode?: string | null;
   soldPhotosCount?: number;
   revenueBrl?: number;
   storageBytes?: number;

@@ -1,9 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import {
-  ArrowUpRight,
   Calendar,
   Images,
   Search,
@@ -16,12 +14,12 @@ import GalantisHeader from '@/components/GalantisHeader';
 import FotoLinkAuthModal from '@/components/fotolink/FotoLinkAuthModal';
 import FotoLinkAdminPanel, { AdminStats } from '@/components/fotolink/FotoLinkAdminPanel';
 import PendingOrderWatcher from '@/components/fotolink/PendingOrderWatcher';
+import StickerPackEventCard from '@/components/fotolink/StickerPackEventCard';
 import {
   FOTOLINK_CATEGORIES,
   FotoLinkOrder,
   PublicEventSummary,
   SessionUser,
-  formatCurrencyBRL,
   formatEventDateBR,
 } from '@/lib/fotolink-types';
 import { playUiSoundEffect } from '@/lib/sound-effects';
@@ -307,15 +305,15 @@ export default function FotoLinkPage() {
           </div>
         </section>
 
-        {/* Events Editorial 2:3 Grid */}
-        <section className="relative z-10 px-5 sm:px-8 md:px-12 pb-28">
+        {/* Events Collectible Sticker-Pack Grid */}
+        <section className="relative z-10 px-4 sm:px-8 md:px-12 pb-28">
           <div className="max-w-6xl mx-auto">
             {loadingEvents ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10 md:gap-x-8 md:gap-y-12">
                 {[0, 1, 2].map((skeleton) => (
                   <div
                     key={skeleton}
-                    className="aspect-[2/3] rounded-[18px] bg-white/[0.04] border border-white/10 animate-pulse"
+                    className="w-full max-w-[360px] mx-auto aspect-[1752/2336] rounded-[24px] bg-white/[0.04] border border-white/10 animate-pulse"
                   />
                 ))}
               </div>
@@ -357,100 +355,21 @@ export default function FotoLinkPage() {
                 ) : null}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8">
-                {filteredEvents.map((ev, index) => {
-                  const bestDiscount = ev.discountTiers.reduce(
-                    (max, tier) => Math.max(max, tier.discountPercent),
-                    0
-                  );
-                  const staggerOffset =
-                    index % 3 === 1
-                      ? 'lg:translate-y-6'
-                      : index % 3 === 2
-                        ? 'lg:translate-y-2'
-                        : '';
-
-                  return (
-                    <Link
-                      key={ev.id}
-                      href={`/fotolink/${encodeURIComponent(ev.id)}`}
-                      onClick={() => playUiSoundEffect('accordion-open')}
-                      className={`group relative block aspect-[2/3] rounded-[18px] overflow-hidden border border-white/14 bg-[#0d0d10] shadow-[0_24px_60px_rgba(0,0,0,0.75)] transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-white/35 hover:-translate-y-1.5 ${staggerOffset}`}
-                    >
-                      {/* Event Cover Image */}
-                      {ev.coverUrl ? (
-                        <img
-                          src={ev.coverUrl}
-                          alt={ev.name}
-                          loading="lazy"
-                          className="absolute inset-0 w-full h-full object-cover transition-transform duration-1000 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.06]"
-                        />
-                      ) : (
-                        <div className="absolute inset-0 bg-gradient-to-br from-[#1b1b20] via-[#0e0e12] to-black flex items-center justify-center">
-                          <Images className="w-10 h-10 text-white/15" />
-                        </div>
-                      )}
-
-                      {/* Deep Editorial Vignette Gradient */}
-                      <div
-                        className="absolute inset-0"
-                        style={{
-                          background:
-                            'linear-gradient(180deg, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.08) 38%, rgba(0,0,0,0.45) 68%, rgba(0,0,0,0.92) 100%)',
-                        }}
-                      />
-
-                      {/* Top Badges: Subtle small category + Bold Animated Gradient Discount Pill */}
-                      <div className="absolute top-3.5 inset-x-3.5 flex items-center justify-between gap-2">
-                        <span className="px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-md border border-white/10 text-[9px] uppercase tracking-[0.16em] text-white/60">
-                          {ev.category}
-                        </span>
-
-                        {bestDiscount > 0 && (
-                          <span className="px-3.5 py-1.5 rounded-full fotolink-discount-badge-gradient border border-white/30 text-white text-[11px] font-extrabold uppercase tracking-[0.12em] shadow-[0_8px_24px_rgba(124,58,237,0.55)]">
-                            Até {bestDiscount}% OFF
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Bottom Info */}
-                      <div className="absolute bottom-0 inset-x-0 p-5 sm:p-6 flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between text-[9.5px] uppercase tracking-[0.16em] text-white/45">
-                          <span>{formatEventDateBR(ev.date)}</span>
-                          <span>
-                            {ev.photoCount} {ev.photoCount === 1 ? 'foto' : 'fotos'}
-                          </span>
-                        </div>
-
-                        <h3
-                          className="text-[28px] sm:text-[31px] leading-[1.08] font-normal text-white tracking-[0.03em]"
-                          style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
-                        >
-                          {ev.name}
-                        </h3>
-
-                        <div className="pt-2 mt-1 border-t border-white/15 flex items-center justify-between">
-                          <div>
-                            <p className="text-[10px] uppercase tracking-[0.2em] text-white/45">
-                              A partir de
-                            </p>
-                            <p className="text-[15px] text-white/95 font-medium">
-                              {formatCurrencyBRL(ev.pricePerPhoto)}
-                              <span className="text-[11.5px] text-white/50 font-normal">
-                                {' '}
-                                / foto
-                              </span>
-                            </p>
-                          </div>
-
-                          <span className="w-10 h-10 rounded-full border border-white/25 bg-white/10 group-hover:bg-white group-hover:text-black flex items-center justify-center transition-all duration-500">
-                            <ArrowUpRight className="w-4 h-4" />
-                          </span>
-                        </div>
-                      </div>
-                    </Link>
-                  );
-                })}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10 md:gap-x-8 md:gap-y-14 items-start">
+                {filteredEvents.map((ev, index) => (
+                  <div
+                    key={ev.id}
+                    className={
+                      index % 3 === 1
+                        ? 'lg:translate-y-6'
+                        : index % 3 === 2
+                          ? 'lg:translate-y-2'
+                          : ''
+                    }
+                  >
+                    <StickerPackEventCard event={ev} index={index} />
+                  </div>
+                ))}
               </div>
             )}
           </div>

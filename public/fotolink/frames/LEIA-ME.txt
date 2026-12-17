@@ -1,0 +1,14 @@
+Coloque aqui os arquivos das molduras dos pacotes de figurinhas com os nomes exatos:
+
+pack1.png
+pack2.png
+pack3.png
+pack4.png
+pack5.png
+
+Você pode escolher qual visual (Pack 1 até Pack 5) cada evento vai usar diretamente no Painel Admin ao criar ou editar um evento.
+
+Dimensões configuradas no layout:
+- Imagem total: 1752 x 2336 px
+- Área útil do pacote: 1455 x 2061 px
+- Janela transparente da foto: 850 x 1350 px (579px topo, 407px base, 451px laterais)

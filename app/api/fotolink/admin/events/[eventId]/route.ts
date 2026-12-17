@@ -7,6 +7,7 @@ import {
   sanitizeDiscountTiers,
   updateEvent,
 } from '@/lib/fotolink-store';
+import { normalizePackFrame, sanitizeAccessCode } from '@/lib/fotolink-types';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,8 +31,29 @@ export async function PATCH(
     const nameEntry = formData.get('name');
     const dateEntry = formData.get('date');
     const categoryEntry = formData.get('category');
+    const packFrameEntry = formData.get('packFrame');
+    const isPrivateEntry = formData.get('isPrivate');
+    const accessCodeEntry = formData.get('accessCode');
     const priceEntry = formData.get('pricePerPhoto');
     const tiersJson = formData.get('discountTiers');
+
+    let accessCode: string | null | undefined = undefined;
+    if (typeof isPrivateEntry === 'string') {
+      if (isPrivateEntry === 'true') {
+        const cleaned = sanitizeAccessCode(
+          typeof accessCodeEntry === 'string' ? accessCodeEntry : ''
+        );
+        if (!cleaned) {
+          return NextResponse.json(
+            { error: 'Para evento privado, informe uma senha numérica com exatos 5 dígitos.' },
+            { status: 400 }
+          );
+        }
+        accessCode = cleaned;
+      } else {
+        accessCode = null;
+      }
+    }
 
     let pricePerPhoto: number | undefined;
     if (priceEntry !== null) {
@@ -67,6 +89,11 @@ export async function PATCH(
         typeof categoryEntry === 'string' && categoryEntry.trim()
           ? categoryEntry.trim()
           : undefined,
+      packFrame:
+        typeof packFrameEntry === 'string' && packFrameEntry.trim()
+          ? normalizePackFrame(packFrameEntry)
+          : undefined,
+      accessCode,
       pricePerPhoto,
       discountTiers,
       coverBuffer,
