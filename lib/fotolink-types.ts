@@ -20,11 +20,11 @@ export interface FotoLinkPhoto {
 }
 
 export const FOTOLINK_PACK_FRAMES = [
-  { id: 'pack1', label: 'Pack 1', src: '/fotolink/frames/pack1.png' },
-  { id: 'pack2', label: 'Pack 2', src: '/fotolink/frames/pack2.png' },
-  { id: 'pack3', label: 'Pack 3', src: '/fotolink/frames/pack3.png' },
-  { id: 'pack4', label: 'Pack 4', src: '/fotolink/frames/pack4.png' },
-  { id: 'pack5', label: 'Pack 5', src: '/fotolink/frames/pack5.png' },
+  { id: 'pack1', label: 'Pack 1', src: '/fotolink/frames/pack1.webp', fallbackSrc: '/fotolink/frames/pack1.png' },
+  { id: 'pack2', label: 'Pack 2', src: '/fotolink/frames/pack2.webp', fallbackSrc: '/fotolink/frames/pack2.png' },
+  { id: 'pack3', label: 'Pack 3', src: '/fotolink/frames/pack3.webp', fallbackSrc: '/fotolink/frames/pack3.png' },
+  { id: 'pack4', label: 'Pack 4', src: '/fotolink/frames/pack4.webp', fallbackSrc: '/fotolink/frames/pack4.png' },
+  { id: 'pack5', label: 'Pack 5', src: '/fotolink/frames/pack5.webp', fallbackSrc: '/fotolink/frames/pack5.png' },
 ] as const;
 
 export type PackFrameId = (typeof FOTOLINK_PACK_FRAMES)[number]['id'];

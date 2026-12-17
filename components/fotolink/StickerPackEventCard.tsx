@@ -214,9 +214,14 @@ interface StickerPackEventCardProps {
 export default function StickerPackEventCard({ event, index }: StickerPackEventCardProps) {
   const [hovered, setHovered] = useState(false);
   const packFrameId = normalizePackFrame(event.packFrame);
-  const packFrameSrc = `/fotolink/frames/${packFrameId}.png`;
+  const webpSrc = `/fotolink/frames/${packFrameId}.webp`;
+  const pngFallbackSrc = `/fotolink/frames/${packFrameId}.png`;
+  const [fallbackUsedFor, setFallbackUsedFor] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  const packFrameSrc = fallbackUsedFor === packFrameId ? pngFallbackSrc : webpSrc;
   const frameMissing = failedSrc === packFrameSrc;
+  const isPriorityCard = index < 4;
 
   // Subtle organic floating phase stagger so adjacent packs float independently
   const floatDelay = `${-((index % 6) * 0.95).toFixed(2)}s`;
@@ -270,7 +275,9 @@ export default function StickerPackEventCard({ event, index }: StickerPackEventC
                 <img
                   src={event.coverUrl}
                   alt={event.name}
-                  loading="lazy"
+                  loading={isPriorityCard ? 'eager' : 'lazy'}
+                  decoding="async"
+                  fetchPriority={index < 2 ? 'high' : 'auto'}
                   className="w-full h-full object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.06]"
                 />
               ) : (
@@ -306,14 +313,23 @@ export default function StickerPackEventCard({ event, index }: StickerPackEventC
               />
             </div>
 
-            {/* LAYER 2: Metallic Foil Sticker Pack Frame (pack1.png .. pack5.png) */}
+            {/* LAYER 2: Metallic Foil Sticker Pack Frame (pack1.webp .. pack5.webp) */}
             {!frameMissing ? (
               <img
                 src={packFrameSrc}
                 alt=""
                 aria-hidden="true"
                 draggable={false}
-                onError={() => setFailedSrc(packFrameSrc)}
+                loading={isPriorityCard ? 'eager' : 'lazy'}
+                decoding="async"
+                fetchPriority={index < 2 ? 'high' : 'auto'}
+                onError={() => {
+                  if (fallbackUsedFor !== packFrameId) {
+                    setFallbackUsedFor(packFrameId);
+                  } else {
+                    setFailedSrc(packFrameSrc);
+                  }
+                }}
                 className="pointer-events-none relative z-20 w-full h-full object-contain select-none"
               />
             ) : (

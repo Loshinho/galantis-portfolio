@@ -250,29 +250,40 @@ export default function FotoLinkAdminPanel({
       if (coverFile) {
         let coverToUpload: Blob | File = coverFile;
         let coverUploadName = coverFile.name;
-        if (coverFile.size > 1.5 * 1024 * 1024) {
-          try {
-            const bmp = await createImageBitmap(coverFile);
-            const maxDim = 1600;
-            const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.max(1, Math.round(bmp.width * scale));
-            canvas.height = Math.max(1, Math.round(bmp.height * scale));
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-              ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-              const compressed = await new Promise<Blob | null>((resolve) =>
-                canvas.toBlob(resolve, 'image/jpeg', 0.85)
+        // Always optimize cover photo right on upload (max 900px WebP ~45-100 KB for instant loading)
+        try {
+          const bmp = await createImageBitmap(coverFile);
+          const maxDim = 900;
+          const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(bmp.width * scale));
+          canvas.height = Math.max(1, Math.round(bmp.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+
+            // Prefer WebP (smaller & crisper), fallback to JPEG if browser cannot encode WebP
+            let optimized = await new Promise<Blob | null>((resolve) =>
+              canvas.toBlob(resolve, 'image/webp', 0.82)
+            );
+            let ext = '.webp';
+            if (!optimized || optimized.size === 0 || optimized.type !== 'image/webp') {
+              optimized = await new Promise<Blob | null>((resolve) =>
+                canvas.toBlob(resolve, 'image/jpeg', 0.82)
               );
-              if (compressed && compressed.size > 0) {
-                coverToUpload = compressed;
-                coverUploadName = coverFile.name.replace(/\.[^.]+$/, '') + '.jpg';
-              }
+              ext = '.jpg';
             }
-            bmp.close();
-          } catch {
-            // fallback to original cover file if canvas compression fails
+
+            if (optimized && optimized.size > 0 && optimized.size < coverFile.size) {
+              coverToUpload = optimized;
+              coverUploadName = coverFile.name.replace(/\.[^.]+$/, '') + ext;
+            }
           }
+          bmp.close();
+        } catch {
+          // Server-side optimizer will still compress the cover as fallback
         }
         formData.append('cover', coverToUpload, coverUploadName);
       }
@@ -897,10 +908,10 @@ export default function FotoLinkAdminPanel({
                     )}
                   </div>
 
-                  {/* Selected packX.png frame overlay */}
+                  {/* Selected packX.webp frame overlay */}
                   {!missingPackFrames[packFrame] && (
                     <img
-                      src={`/fotolink/frames/${packFrame}.png`}
+                      src={`/fotolink/frames/${packFrame}.webp`}
                       alt=""
                       aria-hidden="true"
                       draggable={false}

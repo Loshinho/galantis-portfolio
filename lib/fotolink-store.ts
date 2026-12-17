@@ -353,6 +353,70 @@ function storageOriginalPath(eventId: string, originalFile: string): string {
   return `fotolink/events/${eventId}/originals/${path.basename(originalFile)}`;
 }
 
+// In-memory Signed URL cache for event covers (invalidated on cover update/delete)
+const coverSignedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+/**
+ * Automatically optimizes event cover photos on upload (max 900x1200 WebP ~45-110 KB)
+ * so cover images render near-instantly on mobile and desktop networks.
+ */
+async function optimizeCoverBufferOnServer(
+  buffer: Buffer,
+  fallbackExt: string,
+  fallbackContentType: string
+): Promise<{ buffer: Buffer; ext: string; contentType: string }> {
+  // If client already compressed to a lightweight WebP <= 150 KB, avoid double-recompression
+  if (
+    (fallbackContentType === 'image/webp' || fallbackExt === '.webp') &&
+    buffer.length <= 150 * 1024
+  ) {
+    return { buffer, ext: '.webp', contentType: 'image/webp' };
+  }
+
+  try {
+    const sharpPkg = 'sharp';
+    const sharpMod = (await import(/* webpackIgnore: true */ sharpPkg)) as {
+      default?: (input: Buffer) => {
+        rotate: () => {
+          resize: (opts: {
+            width: number;
+            height: number;
+            fit: 'inside';
+            withoutEnlargement: boolean;
+          }) => {
+            webp: (opts: { quality: number; effort: number }) => {
+              toBuffer: () => Promise<Buffer>;
+            };
+          };
+        };
+      };
+    };
+    const sharpFn = sharpMod.default || (sharpMod as unknown as NonNullable<typeof sharpMod.default>);
+    const optimized = await sharpFn(buffer)
+      .rotate()
+      .resize({
+        width: 900,
+        height: 1200,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .webp({ quality: 82, effort: 5 })
+      .toBuffer();
+
+    if (optimized.length > 0 && optimized.length < buffer.length) {
+      return { buffer: optimized, ext: '.webp', contentType: 'image/webp' };
+    }
+  } catch {
+    // Graceful fallback if sharp is unavailable in the runtime
+  }
+
+  return {
+    buffer,
+    ext: fallbackExt || '.jpg',
+    contentType: fallbackContentType || getMimeTypeForFilename(`cover${fallbackExt || '.jpg'}`),
+  };
+}
+
 async function ensureAdminUserInFirestore(): Promise<void> {
   if (adminSeededInFirestore) return;
   const db = getFirestoreDb();
@@ -1072,17 +1136,27 @@ export async function createEvent(input: {
 }): Promise<PublicEventSummary> {
   const eventId = generateId('evt');
   const now = new Date().toISOString();
-  const coverFile = input.coverBuffer ? `cover${input.coverExt || '.jpg'}` : null;
-  const coverSize = input.coverBuffer ? input.coverBuffer.length : 0;
+  const optimizedCover = input.coverBuffer
+    ? await optimizeCoverBufferOnServer(
+        input.coverBuffer,
+        input.coverExt || '.jpg',
+        input.coverContentType || 'image/jpeg'
+      )
+    : null;
+  const coverFile = optimizedCover ? `cover${optimizedCover.ext}` : null;
+  const coverSize = optimizedCover ? optimizedCover.buffer.length : 0;
   const packFrame = normalizePackFrame(input.packFrame);
   const accessCode = sanitizeAccessCode(input.accessCode);
 
   if (isFirebaseConfigured()) {
-    if (input.coverBuffer && coverFile) {
+    if (optimizedCover && coverFile) {
       const bucket = getStorageBucket();
-      await bucket.file(storageCoverPath(eventId, coverFile)).save(input.coverBuffer, {
-        contentType: input.coverContentType || getMimeTypeForFilename(coverFile),
+      await bucket.file(storageCoverPath(eventId, coverFile)).save(optimizedCover.buffer, {
+        contentType: optimizedCover.contentType,
         resumable: false,
+        metadata: {
+          cacheControl: 'public, max-age=31536000, immutable',
+        },
       });
     }
 
@@ -1111,8 +1185,8 @@ export async function createEvent(input: {
 
   // Local fallback
   ensureLocalEventDirs(eventId);
-  if (input.coverBuffer && coverFile) {
-    fs.writeFileSync(getLocalCoverFilePath(eventId, coverFile), input.coverBuffer);
+  if (optimizedCover && coverFile) {
+    fs.writeFileSync(getLocalCoverFilePath(eventId, coverFile), optimizedCover.buffer);
   }
 
   const newEvent: FotoLinkEvent = {
@@ -1186,6 +1260,11 @@ export async function updateEvent(
     if (input.discountTiers) updates.discountTiers = input.discountTiers;
 
     if (input.coverBuffer) {
+      const optimizedCover = await optimizeCoverBufferOnServer(
+        input.coverBuffer,
+        input.coverExt || '.jpg',
+        input.coverContentType || 'image/jpeg'
+      );
       const bucket = getStorageBucket();
       if (current.coverFile) {
         await bucket
@@ -1193,18 +1272,22 @@ export async function updateEvent(
           .delete({ ignoreNotFound: true })
           .catch(() => {});
       }
-      const nextCover = `cover${input.coverExt || '.jpg'}`;
-      await bucket.file(storageCoverPath(eventId, nextCover)).save(input.coverBuffer, {
-        contentType: input.coverContentType || getMimeTypeForFilename(nextCover),
+      const nextCover = `cover${optimizedCover.ext}`;
+      await bucket.file(storageCoverPath(eventId, nextCover)).save(optimizedCover.buffer, {
+        contentType: optimizedCover.contentType,
         resumable: false,
+        metadata: {
+          cacheControl: 'public, max-age=31536000, immutable',
+        },
       });
+      coverSignedUrlCache.delete(eventId);
       const prevCoverSize = current.coverSizeBytes || 0;
       const nextTotalBytes = Math.max(
         0,
-        (current.totalStorageBytes || 0) - prevCoverSize + input.coverBuffer.length
+        (current.totalStorageBytes || 0) - prevCoverSize + optimizedCover.buffer.length
       );
       updates.coverFile = nextCover;
-      updates.coverSizeBytes = input.coverBuffer.length;
+      updates.coverSizeBytes = optimizedCover.buffer.length;
       updates.totalStorageBytes = nextTotalBytes;
     }
 
@@ -1235,13 +1318,18 @@ export async function updateEvent(
   if (input.discountTiers) event.discountTiers = input.discountTiers;
 
   if (input.coverBuffer) {
+    const optimizedCover = await optimizeCoverBufferOnServer(
+      input.coverBuffer,
+      input.coverExt || '.jpg',
+      input.coverContentType || 'image/jpeg'
+    );
     ensureLocalEventDirs(event.id);
     if (event.coverFile) {
       const oldPath = getLocalCoverFilePath(event.id, event.coverFile);
       if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
     }
-    const nextCover = `cover${input.coverExt || '.jpg'}`;
-    fs.writeFileSync(getLocalCoverFilePath(event.id, nextCover), input.coverBuffer);
+    const nextCover = `cover${optimizedCover.ext}`;
+    fs.writeFileSync(getLocalCoverFilePath(event.id, nextCover), optimizedCover.buffer);
     event.coverFile = nextCover;
   }
 
@@ -1263,6 +1351,7 @@ export async function updateEvent(
 
 export async function deleteEvent(eventId: string): Promise<boolean> {
   if (!isSafeId(eventId)) return false;
+  coverSignedUrlCache.delete(eventId);
 
   if (isFirebaseConfigured()) {
     const db = getFirestoreDb();
@@ -1924,20 +2013,34 @@ export async function getCoverMedia(eventId: string): Promise<MediaDeliveryResul
   if (!isSafeId(eventId)) return null;
 
   if (isFirebaseConfigured()) {
+    const now = Date.now();
+    const cached = coverSignedUrlCache.get(eventId);
+    if (cached && cached.expiresAt > now) {
+      return {
+        type: 'redirect',
+        url: cached.url,
+        cacheControl: 'public, max-age=1800, s-maxage=1800, stale-while-revalidate=3600',
+      };
+    }
+
     const db = getFirestoreDb();
     const snap = await db.collection(COL_EVENTS).doc(eventId).get();
     if (!snap.exists) return null;
     const ev = snap.data() as FirestoreEventDoc;
     if (!ev.coverFile) return null;
 
-    await ensureStorageBucketCors();
     const bucket = getStorageBucket();
     const [url] = await bucket.file(storageCoverPath(eventId, ev.coverFile)).getSignedUrl({
       version: 'v4',
       action: 'read',
-      expires: Date.now() + 60 * 60 * 1000,
+      expires: now + 60 * 60 * 1000,
     });
-    return { type: 'redirect', url, cacheControl: 'public, max-age=1800' };
+    coverSignedUrlCache.set(eventId, { url, expiresAt: now + 35 * 60 * 1000 });
+    return {
+      type: 'redirect',
+      url,
+      cacheControl: 'public, max-age=1800, s-maxage=1800, stale-while-revalidate=3600',
+    };
   }
 
   const db = readLocalDatabase();
@@ -1967,14 +2070,17 @@ export async function getPreviewMedia(
     if (!snap.exists) return null;
     const photo = snap.data() as FirestorePhotoDoc;
 
-    await ensureStorageBucketCors();
     const bucket = getStorageBucket();
     const [url] = await bucket.file(storagePreviewPath(eventId, photo.previewFile)).getSignedUrl({
       version: 'v4',
       action: 'read',
       expires: Date.now() + 60 * 60 * 1000,
     });
-    return { type: 'redirect', url, cacheControl: 'public, max-age=1800' };
+    return {
+      type: 'redirect',
+      url,
+      cacheControl: 'public, max-age=1800, s-maxage=1800, stale-while-revalidate=3600',
+    };
   }
 
   const db = readLocalDatabase();
@@ -2008,7 +2114,6 @@ export async function getOriginalMedia(
     const photo = snap.data() as FirestorePhotoDoc;
     const safeName = sanitizeDownloadFilename(photo.originalName, photo.originalFile);
 
-    await ensureStorageBucketCors();
     const bucket = getStorageBucket();
     const [url] = await bucket.file(storageOriginalPath(eventId, photo.originalFile)).getSignedUrl({
       version: 'v4',
