@@ -2,7 +2,7 @@
 
 import React, { useState, useCallback, useRef } from 'react';
 import Cropper from 'react-easy-crop';
-import { Download, X, Crop, Square, Smartphone, Frame, Sun, Palette, RectangleVertical, RotateCw } from 'lucide-react';
+import { Download, X, Crop, Square, Smartphone, Frame, Sun, Palette, RectangleVertical, RotateCw, FlipHorizontal } from 'lucide-react';
 import { playUiSoundEffect } from '@/lib/sound-effects';
 
 export interface PhotoEditorProps {
@@ -109,17 +109,11 @@ export default function PhotoEditor({ photoUrl, photoName, onClose }: PhotoEdito
         const frameCanvas = document.createElement('canvas');
         const fctx = frameCanvas.getContext('2d')!;
 
-        // Polaroid aspect ratio 3:2.
-        // Our cropped image is 1:1, so we place it inside a 3:2 canvas.
         const imgSize = canvas.width;
-        // if canvas is 1:1, width == height.
-        // We want final width to be something. Let's make final width = imgSize + padding
-        const paddingSides = Math.floor(imgSize * 0.05);
-        const frameWidth = imgSize + paddingSides * 2;
-        // height should be width / (2/3) = width * 1.5 for a 2:3 aspect? No, user says 3:2. Wait, 3:2 is horizontal. 2:3 is vertical. Polaroid is vertical (2:3 or 3:4). Let's use 2:3 aspect (width 2, height 3).
-        // Typical polaroid: frameHeight = frameWidth * 1.2
-        const frameHeight = Math.floor(frameWidth * 1.2);
-        const paddingTop = paddingSides;
+        const margin = Math.floor(imgSize * 0.06);
+        const frameWidth = imgSize + margin * 2;
+        const frameHeight = Math.floor(frameWidth * 1.35); // Approx Polaroid 3:4 / 3.5:4.2 proportional vertical layout
+        const paddingTop = margin;
 
         frameCanvas.width = frameWidth;
         frameCanvas.height = frameHeight;
@@ -127,10 +121,7 @@ export default function PhotoEditor({ photoUrl, photoName, onClose }: PhotoEdito
         fctx.fillStyle = '#ffffff';
         fctx.fillRect(0, 0, frameCanvas.width, frameCanvas.height);
 
-        fctx.shadowColor = 'rgba(0,0,0,0.15)';
-        fctx.shadowBlur = 15;
-        fctx.drawImage(canvas, paddingSides, paddingTop);
-        fctx.shadowColor = 'transparent';
+        fctx.drawImage(canvas, margin, paddingTop);
 
         finalCanvas = frameCanvas;
       }
@@ -200,90 +191,117 @@ export default function PhotoEditor({ photoUrl, photoName, onClose }: PhotoEdito
             onZoomChange={setZoom}
             onRotationChange={setRotation}
             objectFit="contain"
-            style={{ containerStyle: { background: 'black' } }}
+            showGrid={!isPolaroid}
+            style={{
+              containerStyle: { background: 'black' },
+              cropAreaStyle: isPolaroid ? {
+                outline: 'none',
+                border: 'none',
+                boxShadow: '0 0 0 16px white, 0 60px 0 16px white, 0 0 0 9999px rgba(0,0,0,0.9)'
+              } : {
+                boxShadow: '0 0 0 9999px rgba(0,0,0,0.6)'
+              }
+            }}
           />
         </div>
-
-        {isPolaroid && (
-           <div className="absolute pointer-events-none border-[12px] border-white border-b-[48px] opacity-30 shadow-lg" style={{ width: '80%', height: '80%', maxWidth: '400px', maxHeight: '500px', top: '50%', left: '50%', transform: 'translate(-50%, -50%)'}} />
-        )}
       </div>
 
       {/* Bottom Controls */}
-      <div className="w-full bg-[#0a0a0c] p-6 pb-8 flex flex-col gap-6 shrink-0 rounded-t-[24px] shadow-[0_-10px_40px_rgba(0,0,0,0.5)]">
+      <div className="w-full bg-[#0a0a0c] p-5 pb-8 flex flex-col gap-5 shrink-0 rounded-t-[24px] shadow-[0_-10px_40px_rgba(0,0,0,0.5)] z-10 relative">
 
-        {/* Sliders */}
-        <div className="flex flex-col gap-5 max-w-md mx-auto w-full">
-          <div className="flex items-center gap-4">
-            <Sun className="w-5 h-5 text-white/70 shrink-0" />
+        {/* Sliders (No text, just icons) */}
+        <div className="flex flex-col gap-4 max-w-md mx-auto w-full">
+          <div className="flex items-center gap-3">
+            <Sun className="w-5 h-5 text-white shrink-0" />
             <input
               type="range"
               min="-100" max="100"
               value={exposure}
               onChange={(e) => setExposure(Number(e.target.value))}
-              className="flex-1 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white"
+              className="flex-1 h-1.5 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white"
             />
           </div>
 
-          <div className="flex items-center gap-4">
-            <Palette className="w-5 h-5 text-white/70 shrink-0" />
+          <div className="flex items-center gap-3">
+            <Palette className="w-5 h-5 text-white shrink-0" />
             <input
               type="range"
               min="-100" max="100"
               value={saturation}
               onChange={(e) => setSaturation(Number(e.target.value))}
-              className="flex-1 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white"
+              className="flex-1 h-1.5 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white"
             />
           </div>
         </div>
 
-        {/* Toolbar */}
-        <div className="flex items-center justify-center gap-4 max-w-md mx-auto w-full">
+        {/* Tools */}
+        <div className="flex items-center justify-between gap-2 max-w-md mx-auto w-full mt-2">
+
+          {/* Polaroid Toggle */}
           <button
             onClick={handlePolaroidToggle}
-            className={`flex flex-col items-center justify-center p-3 rounded-[14px] border ${isPolaroid ? 'bg-white text-black border-white' : 'bg-white/5 border-white/10 text-white'} transition-colors cursor-pointer w-14 h-14`}
+            className={`flex items-center justify-center p-3 rounded-[14px] border ${isPolaroid ? 'bg-white text-black border-white' : 'bg-white/5 border-white/10 text-white'} transition-colors cursor-pointer shrink-0`}
           >
             <Frame className="w-6 h-6" />
           </button>
 
-          <div className="w-[1px] h-8 bg-white/15 mx-1" />
+          <div className="w-[1px] h-8 bg-white/15 mx-1 shrink-0" />
 
-          {!isPolaroid && (
-            <>
-              <button
-                onClick={() => setAspect(undefined)}
-                className={`p-3 rounded-[14px] border ${aspect === undefined ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer`}
-              >
-                <Crop className="w-5 h-5" />
-              </button>
-              <button
-                onClick={() => setAspect(1)}
-                className={`p-3 rounded-[14px] border ${aspect === 1 ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer`}
-              >
-                <Square className="w-5 h-5" />
-              </button>
-              <button
-                onClick={() => setAspect(4/5)}
-                className={`p-3 rounded-[14px] border ${aspect === 4/5 ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer`}
-              >
-                <RectangleVertical className="w-5 h-5" />
-              </button>
-              <button
-                onClick={() => setAspect(9/16)}
-                className={`p-3 rounded-[14px] border ${aspect === 9/16 ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer`}
-              >
-                <Smartphone className="w-5 h-5" />
-              </button>
-            </>
-          )}
+          {/* Crop Options OR Polaroid Settings */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-1">
+            {!isPolaroid ? (
+              <>
+                <button
+                  onClick={() => setAspect(undefined)}
+                  className={`p-2.5 rounded-[12px] border ${aspect === undefined ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer shrink-0`}
+                >
+                  <Crop className="w-5 h-5" />
+                </button>
+                <button
+                  onClick={() => setAspect(1)}
+                  className={`p-2.5 rounded-[12px] border ${aspect === 1 ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer shrink-0`}
+                >
+                  <Square className="w-5 h-5" />
+                </button>
+                <button
+                  onClick={() => setAspect(4/5)}
+                  className={`p-2.5 rounded-[12px] border ${aspect === 4/5 ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer shrink-0`}
+                >
+                  <RectangleVertical className="w-5 h-5" />
+                </button>
+                <button
+                  onClick={() => setAspect(9/16)}
+                  className={`p-2.5 rounded-[12px] border ${aspect === 9/16 ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer shrink-0`}
+                >
+                  <Smartphone className="w-5 h-5" />
+                </button>
+                {/* Rotate Crop Aspect */}
+                <button
+                  onClick={() => {
+                    if (aspect) setAspect(1 / aspect);
+                  }}
+                  className="p-2.5 rounded-[12px] border bg-transparent border-transparent text-white/50 hover:text-white transition-colors cursor-pointer shrink-0"
+                  title="Girar Corte"
+                >
+                  <FlipHorizontal className="w-5 h-5 rotate-90" />
+                </button>
+              </>
+            ) : (
+               <div className="text-[11px] text-white/50 uppercase tracking-[0.1em] px-2 whitespace-nowrap">
+                 Modo Polaroid Ativo (1:1)
+               </div>
+            )}
+          </div>
 
-          <div className="w-[1px] h-8 bg-white/15 mx-1" />
+          <div className="w-[1px] h-8 bg-white/15 mx-1 shrink-0" />
 
+          {/* Rotate Image */}
           <button
             onClick={() => setRotation((prev) => (prev + 90) % 360)}
-            className="p-3 rounded-[14px] border bg-transparent border-transparent text-white/70 hover:text-white transition-colors cursor-pointer"
+            className="p-3 rounded-[14px] border bg-transparent border-transparent text-white/70 hover:text-white transition-colors cursor-pointer shrink-0"
+            title="Girar Imagem"
           >
-            <RotateCw className="w-5 h-5" />
+            <RotateCw className="w-6 h-6" />
           </button>
         </div>
 
