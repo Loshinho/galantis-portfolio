@@ -94,6 +94,7 @@ export default function FotoLinkAdminPanel({
   const [loadingPhotos, setLoadingPhotos] = useState(false);
   const [adminOrders, setAdminOrders] = useState<any[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{
     active: boolean;
     current: number;
@@ -1506,40 +1507,76 @@ export default function FotoLinkAdminPanel({
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
-                  {adminOrders.map((order) => (
-                    <div
-                      key={order.id}
-                      className="rounded-[16px] border border-white/10 bg-white/[0.03] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                    >
-                      <div className="flex flex-col gap-1.5">
-                        <div className="flex items-center gap-2">
-                          <span className={`text-[10px] uppercase tracking-[0.16em] px-2 py-0.5 rounded-full border ${order.status === 'paid' ? 'bg-emerald-500/10 border-emerald-400/20 text-emerald-300' : 'bg-amber-500/10 border-amber-400/20 text-amber-300'}`}>
-                            {order.status === 'paid' ? 'Pago / Liberado' : 'Pendente'}
-                          </span>
-                          <span className="text-[12px] text-white/50">{formatEventDateBR(order.createdAt)}</span>
-                          <span className="text-[10px] text-white/30 uppercase tracking-[0.1em]">#{order.id.slice(0, 8)}</span>
+                  {adminOrders.map((order) => {
+                    const isExpanded = expandedOrderId === order.id;
+                    return (
+                      <div
+                        key={order.id}
+                        className="rounded-[16px] border border-white/10 bg-white/[0.03] overflow-hidden flex flex-col"
+                      >
+                        {/* Order Header */}
+                        <div
+                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer hover:bg-white/[0.02] transition-colors"
+                          onClick={() => setExpandedOrderId(isExpanded ? null : order.id)}
+                        >
+                          <div className="flex flex-col gap-1.5">
+                            <div className="flex items-center gap-2">
+                              <span className={`text-[10px] uppercase tracking-[0.16em] px-2 py-0.5 rounded-full border ${order.status === 'paid' ? 'bg-emerald-500/10 border-emerald-400/20 text-emerald-300' : 'bg-amber-500/10 border-amber-400/20 text-amber-300'}`}>
+                                {order.status === 'paid' ? 'Pago / Liberado' : 'Pendente'}
+                              </span>
+                              <span className="text-[12px] text-white/50">{formatEventDateBR(order.createdAt)}</span>
+                              <span className="text-[10px] text-white/30 uppercase tracking-[0.1em]">#{order.id.slice(0, 8)}</span>
+                            </div>
+                            <h4 className="text-[15px] font-medium text-white truncate max-w-md">
+                              {order.eventName}
+                            </h4>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-white/60">
+                              <span>{order.photoIds?.length || 0} fotos</span>
+                              {order.freePhotosApplied > 0 && (
+                                <span className="text-emerald-400/80">{order.freePhotosApplied} cortesia</span>
+                              )}
+                              <span>Telefone: {order.userPhone}</span>
+                            </div>
+                          </div>
+                          <div className="flex flex-col sm:items-end gap-1">
+                            <span className="text-[20px] text-white" style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}>
+                              {formatCurrencyBRL(order.total)}
+                            </span>
+                            <span className="text-[10px] uppercase tracking-[0.15em] text-white/40">
+                              {order.total === 0
+                                ? 'Cortesia / Grátis'
+                                : order.externalPaymentId
+                                ? `Pix Mercado Pago`
+                                : order.paymentProvider === 'mercadopago'
+                                ? 'Cartão / MP'
+                                : order.paymentProvider}
+                            </span>
+                          </div>
                         </div>
-                        <h4 className="text-[15px] font-medium text-white truncate max-w-md">
-                          {order.eventName}
-                        </h4>
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-white/60">
-                          <span>{order.photoIds?.length || 0} fotos</span>
-                          {order.freePhotosApplied > 0 && (
-                            <span className="text-emerald-400/80">{order.freePhotosApplied} cortesia</span>
-                          )}
-                          <span>Telefone: {order.userPhone}</span>
-                        </div>
+
+                        {/* Order Expanded Details (Photos Preview) */}
+                        {isExpanded && order.photoIds && order.photoIds.length > 0 && (
+                          <div className="px-4 pb-4 pt-1 border-t border-white/5">
+                            <p className="text-[10px] uppercase tracking-[0.18em] text-white/40 mb-3 mt-2">
+                              Fotos Adquiridas
+                            </p>
+                            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
+                              {order.photoIds.map((pid: string) => (
+                                <div key={pid} className="aspect-square rounded-[8px] overflow-hidden bg-black/50 border border-white/10">
+                                  <img
+                                    src={`/api/fotolink/media/preview/${encodeURIComponent(order.eventId)}/${encodeURIComponent(pid)}`}
+                                    alt="Preview"
+                                    className="w-full h-full object-cover opacity-80 hover:opacity-100 transition-opacity"
+                                    loading="lazy"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <div className="flex flex-col sm:items-end gap-1">
-                        <span className="text-[20px] text-white" style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}>
-                          {formatCurrencyBRL(order.total)}
-                        </span>
-                        <span className="text-[10px] uppercase tracking-[0.15em] text-white/40">
-                          {order.paymentProvider === 'mercadopago' ? 'Mercado Pago' : order.paymentProvider}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
