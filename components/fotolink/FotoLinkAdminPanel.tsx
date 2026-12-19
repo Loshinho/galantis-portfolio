@@ -92,6 +92,7 @@ export default function FotoLinkAdminPanel({
   const [managingEvent, setManagingEvent] = useState<PublicEventSummary | null>(null);
   const [eventPhotos, setEventPhotos] = useState<PublicPhotoItem[]>([]);
   const [loadingPhotos, setLoadingPhotos] = useState(false);
+  const [uploadBehavior, setUploadBehavior] = useState<'skip' | 'overwrite'>('skip');
   const [adminOrders, setAdminOrders] = useState<any[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
@@ -380,12 +381,23 @@ export default function FotoLinkAdminPanel({
     const files = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
     if (files.length === 0) return;
 
+    let filesToProcess = files;
+    if (uploadBehavior === 'skip') {
+      const existingNames = new Set(eventPhotos.map((p) => p.originalName));
+      filesToProcess = files.filter((f) => !existingNames.has(f.name));
+
+      if (filesToProcess.length === 0) {
+        notify('ok', 'Todas as fotos selecionadas já foram enviadas. Foram ignoradas (Pular ativado).');
+        return;
+      }
+    }
+
     setFeedbackMsg(null);
     setUploadProgress({
       active: true,
       current: 0,
-      total: files.length,
-      currentFile: files[0].name,
+      total: filesToProcess.length,
+      currentFile: filesToProcess[0].name,
       stage: 'Carregando IA de reconhecimento facial gratuita...',
     });
 
@@ -401,13 +413,13 @@ export default function FotoLinkAdminPanel({
     let uploadedCount = 0;
     let failedCount = 0;
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
+    for (let i = 0; i < filesToProcess.length; i++) {
+      const file = filesToProcess[i];
       try {
         setUploadProgress({
           active: true,
           current: i + 1,
-          total: files.length,
+          total: filesToProcess.length,
           currentFile: file.name,
           stage: 'Gerando 2ª via com marca d’água GALANTIS...',
         });
@@ -419,7 +431,7 @@ export default function FotoLinkAdminPanel({
           setUploadProgress({
             active: true,
             current: i + 1,
-            total: files.length,
+            total: filesToProcess.length,
             currentFile: file.name,
             stage: 'Detectando rostos gratuitamente (IA local)...',
           });
@@ -1337,6 +1349,36 @@ export default function FotoLinkAdminPanel({
           {/* TAB 3: DUAL-COPY PHOTO UPLOAD & MANAGER */}
           {tab === 'photos' && managingEvent && (
             <div className="flex flex-col gap-6">
+
+              {/* Toolbar */}
+              <div className="flex items-center gap-3 bg-white/5 rounded-2xl p-4 border border-white/10">
+                <span className="text-[12px] uppercase tracking-[0.1em] text-white/50 font-medium">Modo de Envio:</span>
+
+                <button
+                  type="button"
+                  onClick={() => setUploadBehavior('skip')}
+                  className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold uppercase tracking-[0.1em] transition-all ${
+                    uploadBehavior === 'skip'
+                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
+                      : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  Pular Existentes
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setUploadBehavior('overwrite')}
+                  className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold uppercase tracking-[0.1em] transition-all ${
+                    uploadBehavior === 'overwrite'
+                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                      : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  Sobrescrever Tudo
+                </button>
+              </div>
+
               {/* Upload Dropzone */}
               <div
                 onClick={() => !uploadProgress.active && photosInputRef.current?.click()}
