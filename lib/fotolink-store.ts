@@ -1746,6 +1746,18 @@ export async function deletePhoto(eventId: string, photoId: string): Promise<boo
 // ORDERS
 // ============================================================================
 
+export async function listAllOrders(): Promise<FotoLinkOrder[]> {
+  if (isFirebaseConfigured()) {
+    const db = getFirestoreDb();
+    const snap = await db.collection(COL_ORDERS).get();
+    return snap.docs
+      .map((d) => d.data() as FotoLinkOrder)
+      .sort((a, b) => (b.paidAt || b.createdAt).localeCompare(a.paidAt || a.createdAt));
+  }
+  const db = readLocalDatabase();
+  return [...db.orders].sort((a, b) => (b.paidAt || b.createdAt).localeCompare(a.paidAt || a.createdAt));
+}
+
 export async function listOrdersByUser(
   userId: string,
   onlyPaid = false

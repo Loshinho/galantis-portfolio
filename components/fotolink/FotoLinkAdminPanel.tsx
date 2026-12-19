@@ -53,7 +53,7 @@ interface FotoLinkAdminPanelProps {
   onRefreshEvents: () => Promise<void>;
 }
 
-type AdminTab = 'list' | 'form' | 'photos';
+type AdminTab = 'list' | 'form' | 'photos' | 'orders';
 
 export default function FotoLinkAdminPanel({
   open,
@@ -92,6 +92,8 @@ export default function FotoLinkAdminPanel({
   const [managingEvent, setManagingEvent] = useState<PublicEventSummary | null>(null);
   const [eventPhotos, setEventPhotos] = useState<PublicPhotoItem[]>([]);
   const [loadingPhotos, setLoadingPhotos] = useState(false);
+  const [adminOrders, setAdminOrders] = useState<any[]>([]);
+  const [loadingOrders, setLoadingOrders] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{
     active: boolean;
     current: number;
@@ -159,6 +161,23 @@ export default function FotoLinkAdminPanel({
     const num = Math.floor(10000 + Math.random() * 90000);
     setAccessCode(String(num));
     playUiSoundEffect('feedback-step');
+  };
+
+  const loadAdminOrders = async () => {
+    setTab('orders');
+    setLoadingOrders(true);
+    setFeedbackMsg(null);
+    try {
+      const res = await fetch('/api/fotolink/admin/orders', { cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.orders)) {
+        setAdminOrders(data.orders);
+      }
+    } catch {
+      notify('error', 'Erro ao carregar extrato de pedidos.');
+    } finally {
+      setLoadingOrders(false);
+    }
   };
 
   const loadEventPhotos = async (ev: PublicEventSummary) => {
@@ -392,7 +411,7 @@ export default function FotoLinkAdminPanel({
           stage: 'Gerando 2ª via com marca d’água GALANTIS...',
         });
 
-        const processed = await generateWatermarkedPreviewLocally(file);
+        const processed = await generateWatermarkedPreviewLocally(file, !managingEvent.isFullyFree);
 
         let faceDescriptors: number[][] | null = null;
         if (faceModelsReady) {
@@ -655,14 +674,24 @@ export default function FotoLinkAdminPanel({
               </button>
             )}
             {tab === 'list' && (
-              <button
-                type="button"
-                onClick={openCreateForm}
-                className="h-10 px-4 sm:px-5 rounded-full bg-white text-black hover:bg-white/90 text-[11.5px] font-medium uppercase tracking-[0.18em] flex items-center gap-2 transition-all cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Criar Evento</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={loadAdminOrders}
+                  className="h-10 px-4 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/12 text-[11.5px] uppercase tracking-[0.18em] text-white/85 transition-colors cursor-pointer flex items-center gap-2"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  <span className="hidden sm:inline">Extrato</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateForm}
+                  className="h-10 px-4 sm:px-5 rounded-full bg-white text-black hover:bg-white/90 text-[11.5px] font-medium uppercase tracking-[0.18em] flex items-center gap-2 transition-all cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Criar Evento</span>
+                </button>
+              </div>
             )}
             <button
               type="button"
@@ -1440,6 +1469,82 @@ export default function FotoLinkAdminPanel({
               </div>
             </div>
           )}
+
+          {/* TAB 4: ORDERS HISTORY (EXTRATO) */}
+          {tab === 'orders' && (
+            <div className="flex flex-col gap-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-[18px] text-white" style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}>
+                    Extrato de Pedidos
+                  </h3>
+                  <p className="text-[12px] text-white/50">
+                    Histórico completo de compras e aquisições gratuitas.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadAdminOrders}
+                  disabled={loadingOrders}
+                  className="h-10 px-4 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/12 text-[11px] uppercase tracking-[0.18em] text-white flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingOrders ? 'animate-spin' : ''}`} />
+                  <span>Atualizar</span>
+                </button>
+              </div>
+
+              {loadingOrders ? (
+                <div className="py-20 text-center text-white/50 flex flex-col items-center gap-3">
+                  <RefreshCw className="w-5 h-5 animate-spin" />
+                  <span className="text-[12px] uppercase tracking-[0.2em]">Buscando pedidos...</span>
+                </div>
+              ) : adminOrders.length === 0 ? (
+                <div className="rounded-[20px] border border-dashed border-white/15 bg-white/[0.02] py-14 px-6 text-center">
+                  <p className="text-[20px] text-white/85 mb-2" style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}>
+                    Nenhum pedido encontrado
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {adminOrders.map((order) => (
+                    <div
+                      key={order.id}
+                      className="rounded-[16px] border border-white/10 bg-white/[0.03] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className={`text-[10px] uppercase tracking-[0.16em] px-2 py-0.5 rounded-full border ${order.status === 'paid' ? 'bg-emerald-500/10 border-emerald-400/20 text-emerald-300' : 'bg-amber-500/10 border-amber-400/20 text-amber-300'}`}>
+                            {order.status === 'paid' ? 'Pago / Liberado' : 'Pendente'}
+                          </span>
+                          <span className="text-[12px] text-white/50">{formatEventDateBR(order.createdAt)}</span>
+                          <span className="text-[10px] text-white/30 uppercase tracking-[0.1em]">#{order.id.slice(0, 8)}</span>
+                        </div>
+                        <h4 className="text-[15px] font-medium text-white truncate max-w-md">
+                          {order.eventName}
+                        </h4>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-white/60">
+                          <span>{order.photoIds?.length || 0} fotos</span>
+                          {order.freePhotosApplied > 0 && (
+                            <span className="text-emerald-400/80">{order.freePhotosApplied} cortesia</span>
+                          )}
+                          <span>Telefone: {order.userPhone}</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-col sm:items-end gap-1">
+                        <span className="text-[20px] text-white" style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}>
+                          {formatCurrencyBRL(order.total)}
+                        </span>
+                        <span className="text-[10px] uppercase tracking-[0.15em] text-white/40">
+                          {order.paymentProvider === 'mercadopago' ? 'Mercado Pago' : order.paymentProvider}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
         </div>
       </div>
     </div>

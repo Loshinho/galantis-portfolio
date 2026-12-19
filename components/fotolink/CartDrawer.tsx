@@ -667,7 +667,7 @@ export default function CartDrawer({
                   }}
                   className="w-full h-12 rounded-[14px] bg-white text-black hover:bg-white/90 active:scale-[0.99] text-[12px] font-semibold uppercase tracking-[0.22em] flex items-center justify-center gap-2 transition-all cursor-pointer"
                 >
-                  <span>Ir para Pagamento</span>
+                  <span>{pricing.total > 0 ? 'Ir para Pagamento' : 'Adquirir Fotos Grátis'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
 
@@ -892,78 +892,80 @@ export default function CartDrawer({
               </div>
 
               {/* Payment Method Selector */}
-              <div className="rounded-[15px] border border-white/10 bg-white/[0.025] p-4 flex flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] uppercase tracking-[0.2em] text-white/70">
-                    Forma de Pagamento
-                  </span>
-                  <Lock className="w-3.5 h-3.5 text-white/50" />
-                </div>
+              {pricing.total > 0 && (
+                <div className="rounded-[15px] border border-white/10 bg-white/[0.025] p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] uppercase tracking-[0.2em] text-white/70">
+                      Forma de Pagamento
+                    </span>
+                    <Lock className="w-3.5 h-3.5 text-white/50" />
+                  </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playUiSoundEffect('feedback-step');
-                      setPaymentChoice('pix');
-                    }}
-                    className={`p-3 rounded-[13px] border text-left flex flex-col gap-1 transition-all cursor-pointer ${
-                      paymentChoice === 'pix'
-                        ? 'border-white bg-white text-black'
-                        : 'border-white/15 bg-black/40 text-white/80 hover:border-white/35'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <QrCode className="w-4 h-4" />
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playUiSoundEffect('feedback-step');
+                        setPaymentChoice('pix');
+                      }}
+                      className={`p-3 rounded-[13px] border text-left flex flex-col gap-1 transition-all cursor-pointer ${
+                        paymentChoice === 'pix'
+                          ? 'border-white bg-white text-black'
+                          : 'border-white/15 bg-black/40 text-white/80 hover:border-white/35'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <QrCode className="w-4 h-4" />
+                        <span
+                          className={`text-[9px] uppercase tracking-[0.14em] font-bold px-1.5 py-0.5 rounded-full ${
+                            paymentChoice === 'pix'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          Na hora
+                        </span>
+                      </div>
+                      <span className="text-[13px] font-semibold mt-0.5">Pix Instantâneo</span>
                       <span
-                        className={`text-[9px] uppercase tracking-[0.14em] font-bold px-1.5 py-0.5 rounded-full ${
-                          paymentChoice === 'pix'
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-emerald-500/20 text-emerald-300'
+                        className={`text-[10.5px] leading-snug ${
+                          paymentChoice === 'pix' ? 'text-black/65' : 'text-white/45'
                         }`}
                       >
-                        Na hora
+                        Pague aqui e baixe automaticamente
                       </span>
-                    </div>
-                    <span className="text-[13px] font-semibold mt-0.5">Pix Instantâneo</span>
-                    <span
-                      className={`text-[10.5px] leading-snug ${
-                        paymentChoice === 'pix' ? 'text-black/65' : 'text-white/45'
-                      }`}
-                    >
-                      Pague aqui e baixe automaticamente
-                    </span>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playUiSoundEffect('feedback-step');
-                      setPaymentChoice('checkout_pro');
-                    }}
-                    className={`p-3 rounded-[13px] border text-left flex flex-col gap-1 transition-all cursor-pointer ${
-                      paymentChoice === 'checkout_pro'
-                        ? 'border-white bg-white text-black'
-                        : 'border-white/15 bg-black/40 text-white/80 hover:border-white/35'
-                    }`}
-                  >
-                    <CreditCard className="w-4 h-4" />
-                    <span className="text-[13px] font-semibold mt-0.5">Cartão / MP</span>
-                    <span
-                      className={`text-[10.5px] leading-snug ${
-                        paymentChoice === 'checkout_pro' ? 'text-black/65' : 'text-white/45'
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playUiSoundEffect('feedback-step');
+                        setPaymentChoice('checkout_pro');
+                      }}
+                      className={`p-3 rounded-[13px] border text-left flex flex-col gap-1 transition-all cursor-pointer ${
+                        paymentChoice === 'checkout_pro'
+                          ? 'border-white bg-white text-black'
+                          : 'border-white/15 bg-black/40 text-white/80 hover:border-white/35'
                       }`}
                     >
-                      Crédito, Débito ou Mercado Pago
-                    </span>
-                  </button>
+                      <CreditCard className="w-4 h-4" />
+                      <span className="text-[13px] font-semibold mt-0.5">Cartão / MP</span>
+                      <span
+                        className={`text-[10.5px] leading-snug ${
+                          paymentChoice === 'checkout_pro' ? 'text-black/65' : 'text-white/45'
+                        }`}
+                      >
+                        Crédito, Débito ou Mercado Pago
+                      </span>
+                    </button>
+                  </div>
+
+                  <p className="text-[11.5px] text-white/45 leading-relaxed">
+                    Assim que o pagamento for confirmado, você é levado automaticamente para a tela de
+                    download em resolução original, sem marca d’água.
+                  </p>
                 </div>
-
-                <p className="text-[11.5px] text-white/45 leading-relaxed">
-                  Assim que o pagamento for confirmado, você é levado automaticamente para a tela de
-                  download em resolução original, sem marca d’água.
-                </p>
-              </div>
+              )}
 
               {errorMsg && (
                 <div className="rounded-[13px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-[12.5px] text-red-300">
@@ -990,7 +992,9 @@ export default function CartDrawer({
                 ) : (
                   <>
                     <span>
-                      {paymentChoice === 'pix'
+                      {pricing.total === 0
+                        ? 'Adquirir e Baixar Agora'
+                        : paymentChoice === 'pix'
                         ? `Gerar Pix ${formatCurrencyBRL(pricing.total)}`
                         : `Pagar ${formatCurrencyBRL(pricing.total)} • Mercado Pago`}
                     </span>

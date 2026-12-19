@@ -104,7 +104,8 @@ function drawGalantisWatermark(
  *  2) Low-resolution JPEG with GALANTIS watermark (for public event gallery)
  */
 export async function generateWatermarkedPreviewLocally(
-  originalFile: File
+  originalFile: File,
+  addWatermark: boolean = true
 ): Promise<DualPhotoProcessingResult> {
   const img = await loadImageFromFile(originalFile);
   const naturalW = img.naturalWidth || 1200;
@@ -127,7 +128,9 @@ export async function generateWatermarkedPreviewLocally(
   ctx.imageSmoothingQuality = 'medium';
   ctx.drawImage(img, 0, 0, previewW, previewH);
 
-  drawGalantisWatermark(ctx, previewW, previewH);
+  if (addWatermark) {
+    drawGalantisWatermark(ctx, previewW, previewH);
+  }
 
   const previewBlob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
