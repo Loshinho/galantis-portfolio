@@ -96,6 +96,7 @@ export default function FotoLinkAdminPanel({
   const [adminOrders, setAdminOrders] = useState<any[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [failedUploads, setFailedUploads] = useState<string[]>([]);
   const [uploadProgress, setUploadProgress] = useState<{
     active: boolean;
     current: number;
@@ -528,9 +529,11 @@ export default function FotoLinkAdminPanel({
           uploadedCount += 1;
         } else {
           failedCount += 1;
+          setFailedUploads((prev) => [...prev, file.name]);
         }
       } catch {
         failedCount += 1;
+        setFailedUploads((prev) => [...prev, file.name]);
       }
     }
 
@@ -557,7 +560,7 @@ export default function FotoLinkAdminPanel({
     } else {
       notify(
         'error',
-        `${uploadedCount} enviadas e ${failedCount} falharam. Verifique o formato das imagens.`
+        `${uploadedCount} enviadas e ${failedCount} falharam. Clique em "Ver Falhas" abaixo para checar os arquivos que deram erro.`
       );
     }
   };
@@ -1443,6 +1446,40 @@ export default function FotoLinkAdminPanel({
                   </div>
                 )}
               </div>
+
+              {/* Failed Uploads Alert */}
+              {failedUploads.length > 0 && (
+                <div className="rounded-[16px] border border-red-500/25 bg-red-500/10 p-5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-[14px] text-red-300 font-medium flex items-center gap-2">
+                      {failedUploads.length} {failedUploads.length === 1 ? 'arquivo falhou' : 'arquivos falharam'}
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setFailedUploads([])}
+                      className="text-[11px] uppercase tracking-[0.1em] text-red-400 hover:text-red-200"
+                    >
+                      Dispensar
+                    </button>
+                  </div>
+                  <div className="rounded-[10px] bg-black/40 p-3 max-h-40 overflow-y-auto text-[11px] text-red-200 font-mono flex flex-col gap-1 select-all">
+                    {failedUploads.map((name, i) => (
+                      <span key={i}>{name}</span>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(failedUploads.join('\n'));
+                      playUiSoundEffect('feedback-step');
+                      notify('ok', 'Lista de erros copiada para a área de transferência.');
+                    }}
+                    className="self-start h-8 px-4 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-300 text-[11px] uppercase tracking-[0.1em] transition-colors"
+                  >
+                    Copiar Lista
+                  </button>
+                </div>
+              )}
 
               {/* Uploaded Photos Grid */}
               <div>
