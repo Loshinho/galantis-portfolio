@@ -493,7 +493,13 @@ export default function FotoLinkEventGalleryPage({
 
   const pricing = useMemo(() => {
     if (!event) return null;
-    return calculatePhotoPricing(selectedPhotos.length, event.pricePerPhoto, event.discountTiers);
+    return calculatePhotoPricing(
+      selectedPhotos.length,
+      event.pricePerPhoto,
+      event.discountTiers,
+      event.isFullyFree,
+      event.freePhotosAvailable
+    );
   }, [event, selectedPhotos.length]);
 
   const toggleSelectPhoto = useCallback((photoId: string) => {

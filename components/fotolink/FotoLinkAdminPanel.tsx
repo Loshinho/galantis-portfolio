@@ -76,6 +76,8 @@ export default function FotoLinkAdminPanel({
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [category, setCategory] = useState<string>(FOTOLINK_CATEGORIES[0]);
   const [pricePerPhoto, setPricePerPhoto] = useState('15.00');
+  const [isFullyFree, setIsFullyFree] = useState(false);
+  const [freePhotosAvailable, setFreePhotosAvailable] = useState('0');
   const [discountTiers, setDiscountTiers] = useState<DiscountTier[]>([
     { id: 'default-tier-1', minPhotos: 5, discountPercent: 25 },
   ]);
@@ -121,6 +123,8 @@ export default function FotoLinkAdminPanel({
     setDate(new Date().toISOString().slice(0, 10));
     setCategory(FOTOLINK_CATEGORIES[0]);
     setPricePerPhoto('15.00');
+    setIsFullyFree(false);
+    setFreePhotosAvailable('0');
     setDiscountTiers([{ id: `tier_${Date.now()}`, minPhotos: 5, discountPercent: 25 }]);
     setCoverFile(null);
     setCoverPreviewUrl(null);
@@ -137,6 +141,8 @@ export default function FotoLinkAdminPanel({
     setDate(ev.date);
     setCategory(ev.category);
     setPricePerPhoto(ev.pricePerPhoto.toFixed(2));
+    setIsFullyFree(Boolean(ev.isFullyFree));
+    setFreePhotosAvailable(String(ev.freePhotosAvailable || 0));
     setDiscountTiers(
       ev.discountTiers.length > 0 ? ev.discountTiers.map((t) => ({ ...t })) : []
     );
@@ -238,6 +244,8 @@ export default function FotoLinkAdminPanel({
       formData.append('date', date);
       formData.append('category', category.trim() || 'Eventos');
       formData.append('pricePerPhoto', String(Number(pricePerPhoto.replace(',', '.')) || 0));
+      formData.append('isFullyFree', isFullyFree ? 'true' : 'false');
+      formData.append('freePhotosAvailable', String(Number(freePhotosAvailable) || 0));
       formData.append('packFrame', packFrame);
       formData.append('isPrivate', isPrivate ? 'true' : 'false');
       formData.append('accessCode', cleanPin || '');
@@ -1111,6 +1119,59 @@ export default function FotoLinkAdminPanel({
                         }`}
                       />
                     </button>
+                  </div>
+
+                  {/* Free Photos Option */}
+                  <div className="flex flex-col gap-4 mt-6 p-4 rounded-[14px] border border-white/10 bg-white/[0.02]">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h4 className="text-[12px] font-medium text-white mb-1 uppercase tracking-[0.1em]">Opções de Cortesia</h4>
+                        <p className="text-[11px] text-white/50 leading-relaxed">
+                          Configure fotos gratuitas. As fotos gratuitas são consumidas pelo primeiro cliente que finalizar o pedido.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="flex items-center gap-3 bg-white/5 rounded-xl p-3 border border-white/10">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isFullyFree}
+                          onClick={() => setIsFullyFree(!isFullyFree)}
+                          className={`relative w-11 h-6 rounded-full border transition-colors shrink-0 cursor-pointer ${
+                            isFullyFree
+                              ? 'bg-emerald-500 border-emerald-500'
+                              : 'bg-white/10 border-white/20 hover:bg-white/15'
+                          }`}
+                        >
+                          <span
+                            className={`block w-4 h-4 rounded-full transition-transform duration-200 mt-0.5 ${
+                              isFullyFree
+                                ? 'translate-x-[22px] bg-white'
+                                : 'translate-x-[3px] bg-white/75'
+                            }`}
+                          />
+                        </button>
+                        <span className="text-[11px] text-white uppercase tracking-[0.1em]">Todas gratuitas</span>
+                      </div>
+
+                      {!isFullyFree && (
+                        <div className="flex items-center gap-3 bg-white/5 rounded-xl p-3 border border-white/10">
+                          <div className="flex-1">
+                            <span className="text-[10px] text-white/50 block mb-1 uppercase tracking-[0.1em]">Cota (Qtd. Limite)</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={freePhotosAvailable}
+                              onChange={(e) => setFreePhotosAvailable(e.target.value)}
+                              className="w-full bg-transparent text-white text-[14px] font-medium outline-none placeholder:text-white/20"
+                              placeholder="0"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   {isPrivate && (

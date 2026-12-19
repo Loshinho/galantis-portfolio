@@ -98,7 +98,9 @@ export async function POST(req: NextRequest) {
     const pricing = calculatePhotoPricing(
       validated.validPhotoIds.length,
       validated.event.pricePerPhoto,
-      validated.event.discountTiers
+      validated.event.discountTiers,
+      validated.event.isFullyFree,
+      validated.event.freePhotosAvailable
     );
 
     const now = new Date().toISOString();
@@ -110,6 +112,7 @@ export async function POST(req: NextRequest) {
       eventName: validated.event.name,
       photoIds: validated.validPhotoIds,
       unitPrice: pricing.unitPrice,
+      freePhotosApplied: pricing.freePhotosApplied,
       subtotal: pricing.subtotal,
       discountPercent: pricing.discountPercent,
       discountAmount: pricing.discountAmount,

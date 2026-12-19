@@ -318,6 +318,8 @@ interface FirestoreEventDoc {
   coverSizeBytes?: number;
   packFrame?: PackFrameId;
   accessCode?: string | null;
+  isFullyFree?: boolean;
+  freePhotosAvailable?: number;
   pricePerPhoto: number;
   discountTiers: DiscountTier[];
   photoCount: number;
@@ -1128,6 +1130,8 @@ export async function createEvent(input: {
   category: string;
   packFrame?: PackFrameId;
   accessCode?: string | null;
+  isFullyFree?: boolean;
+  freePhotosAvailable?: number;
   pricePerPhoto: number;
   discountTiers: DiscountTier[];
   coverBuffer?: Buffer | null;
@@ -1169,6 +1173,8 @@ export async function createEvent(input: {
       coverSizeBytes: coverSize,
       packFrame,
       accessCode,
+      isFullyFree: input.isFullyFree || false,
+      freePhotosAvailable: input.freePhotosAvailable || 0,
       pricePerPhoto: input.pricePerPhoto,
       discountTiers: input.discountTiers,
       photoCount: 0,
@@ -1197,6 +1203,8 @@ export async function createEvent(input: {
     coverFile,
     packFrame,
     accessCode,
+    isFullyFree: input.isFullyFree || false,
+    freePhotosAvailable: input.freePhotosAvailable || 0,
     pricePerPhoto: input.pricePerPhoto,
     discountTiers: input.discountTiers,
     photos: [],
@@ -1228,6 +1236,8 @@ export async function updateEvent(
     category?: string;
     packFrame?: PackFrameId;
     accessCode?: string | null;
+    isFullyFree?: boolean;
+    freePhotosAvailable?: number;
     pricePerPhoto?: number;
     discountTiers?: DiscountTier[];
     coverBuffer?: Buffer | null;
@@ -1258,6 +1268,8 @@ export async function updateEvent(
     }
     if (typeof input.pricePerPhoto === 'number') updates.pricePerPhoto = input.pricePerPhoto;
     if (input.discountTiers) updates.discountTiers = input.discountTiers;
+    if (input.isFullyFree !== undefined) updates.isFullyFree = input.isFullyFree;
+    if (input.freePhotosAvailable !== undefined) updates.freePhotosAvailable = input.freePhotosAvailable;
 
     if (input.coverBuffer) {
       const optimizedCover = await optimizeCoverBufferOnServer(
@@ -1316,6 +1328,8 @@ export async function updateEvent(
   }
   if (typeof input.pricePerPhoto === 'number') event.pricePerPhoto = input.pricePerPhoto;
   if (input.discountTiers) event.discountTiers = input.discountTiers;
+  if (input.isFullyFree !== undefined) event.isFullyFree = input.isFullyFree;
+  if (input.freePhotosAvailable !== undefined) event.freePhotosAvailable = input.freePhotosAvailable;
 
   if (input.coverBuffer) {
     const optimizedCover = await optimizeCoverBufferOnServer(
@@ -1774,6 +1788,8 @@ export async function validateEventAndPhotoIdsForOrder(
   event: {
     id: string;
     name: string;
+    isFullyFree?: boolean;
+    freePhotosAvailable?: number;
     pricePerPhoto: number;
     discountTiers: DiscountTier[];
   };
@@ -1794,6 +1810,8 @@ export async function validateEventAndPhotoIdsForOrder(
         event: {
           id: evDoc.id,
           name: evDoc.name,
+          isFullyFree: evDoc.isFullyFree,
+          freePhotosAvailable: evDoc.freePhotosAvailable,
           pricePerPhoto: evDoc.pricePerPhoto,
           discountTiers: evDoc.discountTiers,
         },
@@ -1808,6 +1826,8 @@ export async function validateEventAndPhotoIdsForOrder(
       event: {
         id: evDoc.id,
         name: evDoc.name,
+        isFullyFree: evDoc.isFullyFree,
+        freePhotosAvailable: evDoc.freePhotosAvailable,
         pricePerPhoto: evDoc.pricePerPhoto,
         discountTiers: evDoc.discountTiers,
       },
@@ -1824,6 +1844,8 @@ export async function validateEventAndPhotoIdsForOrder(
     event: {
       id: event.id,
       name: event.name,
+      isFullyFree: event.isFullyFree,
+      freePhotosAvailable: event.freePhotosAvailable,
       pricePerPhoto: event.pricePerPhoto,
       discountTiers: event.discountTiers,
     },
@@ -1834,10 +1856,28 @@ export async function validateEventAndPhotoIdsForOrder(
 export async function saveNewOrder(order: FotoLinkOrder): Promise<void> {
   if (isFirebaseConfigured()) {
     const db = getFirestoreDb();
-    await db.collection(COL_ORDERS).doc(order.id).set(stripUndefined(order as unknown as Record<string, unknown>));
+    if (order.freePhotosApplied && order.freePhotosApplied > 0) {
+      await db.runTransaction(async (t) => {
+        const evRef = db.collection(COL_EVENTS).doc(order.eventId);
+        const evSnap = await t.get(evRef);
+        if (evSnap.exists) {
+          const avail = evSnap.data()?.freePhotosAvailable || 0;
+          t.update(evRef, { freePhotosAvailable: Math.max(0, avail - order.freePhotosApplied!) });
+        }
+        t.set(db.collection(COL_ORDERS).doc(order.id), stripUndefined(order as unknown as Record<string, unknown>));
+      });
+    } else {
+      await db.collection(COL_ORDERS).doc(order.id).set(stripUndefined(order as unknown as Record<string, unknown>));
+    }
     return;
   }
   const db = readLocalDatabase();
+  if (order.freePhotosApplied && order.freePhotosApplied > 0) {
+    const event = db.events.find((e) => e.id === order.eventId);
+    if (event) {
+      event.freePhotosAvailable = Math.max(0, (event.freePhotosAvailable || 0) - order.freePhotosApplied);
+    }
+  }
   db.orders.unshift(order);
   writeLocalDatabase(db);
 }

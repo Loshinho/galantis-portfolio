@@ -219,7 +219,9 @@ export default function CartDrawer({
   const pricing = calculatePhotoPricing(
     selectedPhotos.length,
     event.pricePerPhoto,
-    event.discountTiers
+    event.discountTiers,
+    event.isFullyFree,
+    event.freePhotosAvailable
   );
 
   const missingForNextTier = pricing.nextTier
@@ -619,8 +621,19 @@ export default function CartDrawer({
                       {pricing.photoCount === 1 ? 'foto' : 'fotos'} ×{' '}
                       {formatCurrencyBRL(pricing.unitPrice)})
                     </span>
-                    <span>{formatCurrencyBRL(pricing.subtotal)}</span>
+                    <span>{formatCurrencyBRL(pricing.subtotal + (pricing.freePhotosApplied > 0 ? pricing.freePhotosApplied * pricing.unitPrice : 0))}</span>
                   </div>
+
+                  {pricing.freePhotosApplied > 0 && (
+                    <div className="flex items-center justify-between text-emerald-300 mt-1">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Check className="w-3.5 h-3.5" />
+                        Cortesia ({pricing.freePhotosApplied} {pricing.freePhotosApplied === 1 ? 'foto' : 'fotos'})
+                      </span>
+                      <span>-{formatCurrencyBRL(pricing.freePhotosApplied * pricing.unitPrice)}</span>
+                    </div>
+                  )}
+
 
                   {pricing.discountAmount > 0 && (
                     <div className="flex items-center justify-between text-emerald-300">

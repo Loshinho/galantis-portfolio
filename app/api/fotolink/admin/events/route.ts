@@ -24,6 +24,9 @@ export async function POST(req: NextRequest) {
     const isPrivate = String(formData.get('isPrivate') || 'false') === 'true';
     const rawAccessCode = String(formData.get('accessCode') || '');
     const accessCode = isPrivate ? sanitizeAccessCode(rawAccessCode) : null;
+    const isFullyFree = String(formData.get('isFullyFree') || 'false') === 'true';
+    const rawFreePhotos = Number(formData.get('freePhotosAvailable'));
+    const freePhotosAvailable = Number.isFinite(rawFreePhotos) && rawFreePhotos >= 0 ? Math.floor(rawFreePhotos) : 0;
     const priceRaw = Number(formData.get('pricePerPhoto'));
     const pricePerPhoto = Number.isFinite(priceRaw) && priceRaw >= 0 ? Number(priceRaw.toFixed(2)) : 0;
 
@@ -67,6 +70,8 @@ export async function POST(req: NextRequest) {
       category,
       packFrame,
       accessCode,
+      isFullyFree,
+      freePhotosAvailable,
       pricePerPhoto,
       discountTiers,
       coverBuffer,

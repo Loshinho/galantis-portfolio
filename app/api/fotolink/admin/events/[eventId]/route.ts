@@ -34,8 +34,23 @@ export async function PATCH(
     const packFrameEntry = formData.get('packFrame');
     const isPrivateEntry = formData.get('isPrivate');
     const accessCodeEntry = formData.get('accessCode');
+    const isFullyFreeEntry = formData.get('isFullyFree');
+    const freePhotosEntry = formData.get('freePhotosAvailable');
     const priceEntry = formData.get('pricePerPhoto');
     const tiersJson = formData.get('discountTiers');
+
+    let isFullyFree: boolean | undefined;
+    if (typeof isFullyFreeEntry === 'string') {
+      isFullyFree = isFullyFreeEntry === 'true';
+    }
+
+    let freePhotosAvailable: number | undefined;
+    if (freePhotosEntry !== null) {
+      const parsedFree = Number(freePhotosEntry);
+      if (Number.isFinite(parsedFree) && parsedFree >= 0) {
+        freePhotosAvailable = Math.floor(parsedFree);
+      }
+    }
 
     let accessCode: string | null | undefined = undefined;
     if (typeof isPrivateEntry === 'string') {
@@ -94,6 +109,8 @@ export async function PATCH(
           ? normalizePackFrame(packFrameEntry)
           : undefined,
       accessCode,
+      isFullyFree,
+      freePhotosAvailable,
       pricePerPhoto,
       discountTiers,
       coverBuffer,

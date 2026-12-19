@@ -48,6 +48,8 @@ export interface FotoLinkEvent {
   coverFile: string | null;
   packFrame?: PackFrameId;
   accessCode?: string | null; // Optional 5-digit PIN for private shoots
+  isFullyFree?: boolean; // If true, all photos are free
+  freePhotosAvailable?: number; // Pool of free photos
   pricePerPhoto: number; // BRL
   discountTiers: DiscountTier[];
   photos: FotoLinkPhoto[];
@@ -74,6 +76,7 @@ export interface FotoLinkOrder {
   eventName: string;
   photoIds: string[];
   unitPrice: number;
+  freePhotosApplied?: number;
   subtotal: number;
   discountPercent: number;
   discountAmount: number;
@@ -99,6 +102,8 @@ export interface PublicEventSummary {
   coverUrl: string | null;
   packFrame: PackFrameId;
   isPrivate: boolean;
+  isFullyFree?: boolean;
+  freePhotosAvailable?: number;
   pricePerPhoto: number;
   discountTiers: DiscountTier[];
   photoCount: number;
@@ -132,6 +137,7 @@ export interface SessionUser {
 
 export interface PricingBreakdown {
   photoCount: number;
+  freePhotosApplied: number;
   unitPrice: number;
   subtotal: number;
   discountPercent: number;
@@ -225,31 +231,52 @@ export function formatBytes(bytes: number): string {
 export function calculatePhotoPricing(
   photoCount: number,
   pricePerPhoto: number,
-  discountTiers: DiscountTier[]
+  discountTiers: DiscountTier[],
+  isFullyFree: boolean = false,
+  freePhotosAvailable: number = 0
 ): PricingBreakdown {
   const safeCount = Math.max(0, Math.floor(photoCount));
   const safeUnit = Math.max(0, Number.isFinite(pricePerPhoto) ? pricePerPhoto : 0);
+
+  if (isFullyFree) {
+    return {
+      photoCount: safeCount,
+      freePhotosApplied: safeCount,
+      unitPrice: safeUnit,
+      subtotal: 0,
+      discountPercent: 0,
+      discountAmount: 0,
+      total: 0,
+      appliedTier: null,
+      nextTier: null,
+    };
+  }
+
+  const freePhotosApplied = Math.min(safeCount, Math.max(0, Math.floor(freePhotosAvailable)));
+  const paidCount = safeCount - freePhotosApplied;
+
   const sortedTiers = [...discountTiers]
     .filter((t) => t.minPhotos > 0 && t.discountPercent > 0 && t.discountPercent <= 95)
     .sort((a, b) => a.minPhotos - b.minPhotos);
 
   let appliedTier: DiscountTier | null = null;
   for (const tier of sortedTiers) {
-    if (safeCount >= tier.minPhotos) {
+    if (paidCount >= tier.minPhotos) {
       if (!appliedTier || tier.discountPercent >= appliedTier.discountPercent) {
         appliedTier = tier;
       }
     }
   }
 
-  const nextTier = sortedTiers.find((t) => t.minPhotos > safeCount) || null;
-  const subtotal = Number((safeCount * safeUnit).toFixed(2));
+  const nextTier = sortedTiers.find((t) => t.minPhotos > paidCount) || null;
+  const subtotal = Number((paidCount * safeUnit).toFixed(2));
   const discountPercent = appliedTier ? appliedTier.discountPercent : 0;
   const discountAmount = Number(((subtotal * discountPercent) / 100).toFixed(2));
   const total = Number(Math.max(0, subtotal - discountAmount).toFixed(2));
 
   return {
     photoCount: safeCount,
+    freePhotosApplied,
     unitPrice: safeUnit,
     subtotal,
     discountPercent,
