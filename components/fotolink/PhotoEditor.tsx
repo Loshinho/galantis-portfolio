@@ -2,7 +2,7 @@
 
 import React, { useState, useCallback, useRef } from 'react';
 import Cropper from 'react-easy-crop';
-import { Download, X, Type, Image as ImageIcon, Crop, SlidersHorizontal, Square, Smartphone, Frame } from 'lucide-react';
+import { Download, X, Crop, Square, Smartphone, Frame, Sun, Palette, RectangleVertical, RotateCw } from 'lucide-react';
 import { playUiSoundEffect } from '@/lib/sound-effects';
 
 export interface PhotoEditorProps {
@@ -15,12 +15,21 @@ export default function PhotoEditor({ photoUrl, photoName, onClose }: PhotoEdito
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
+  const [isPolaroid, setIsPolaroid] = useState(false);
   const [aspect, setAspect] = useState<number | undefined>(undefined); // undefined means free crop
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<any>(null);
 
   const [exposure, setExposure] = useState(0); // -100 to 100
   const [saturation, setSaturation] = useState(0); // -100 to 100
-  const [frame, setFrame] = useState<'none' | 'polaroid' | 'polaroid-rotated'>('none');
+
+  // Update aspect based on polaroid state
+  const handlePolaroidToggle = () => {
+    const nextPolaroid = !isPolaroid;
+    setIsPolaroid(nextPolaroid);
+    if (nextPolaroid) {
+      setAspect(1);
+    }
+  };
 
   const [isDownloading, setIsDownloading] = useState(false);
 
@@ -96,47 +105,34 @@ export default function PhotoEditor({ photoUrl, photoName, onClose }: PhotoEdito
 
       // 3. Draw Frame if selected
       let finalCanvas = canvas;
-      if (frame !== 'none') {
+      if (isPolaroid) {
         const frameCanvas = document.createElement('canvas');
         const fctx = frameCanvas.getContext('2d')!;
 
-        // Polaroid metrics
-        const padding = Math.max(20, Math.floor(canvas.width * 0.05));
-        const bottomPadding = Math.max(80, Math.floor(canvas.height * 0.2));
+        // Polaroid aspect ratio 3:2.
+        // Our cropped image is 1:1, so we place it inside a 3:2 canvas.
+        const imgSize = canvas.width;
+        // if canvas is 1:1, width == height.
+        // We want final width to be something. Let's make final width = imgSize + padding
+        const paddingSides = Math.floor(imgSize * 0.05);
+        const frameWidth = imgSize + paddingSides * 2;
+        // height should be width / (2/3) = width * 1.5 for a 2:3 aspect? No, user says 3:2. Wait, 3:2 is horizontal. 2:3 is vertical. Polaroid is vertical (2:3 or 3:4). Let's use 2:3 aspect (width 2, height 3).
+        // Typical polaroid: frameHeight = frameWidth * 1.2
+        const frameHeight = Math.floor(frameWidth * 1.2);
+        const paddingTop = paddingSides;
 
-        frameCanvas.width = canvas.width + padding * 2;
-        frameCanvas.height = canvas.height + padding + bottomPadding;
+        frameCanvas.width = frameWidth;
+        frameCanvas.height = frameHeight;
 
-        // White background
         fctx.fillStyle = '#ffffff';
         fctx.fillRect(0, 0, frameCanvas.width, frameCanvas.height);
 
-        // Slight shadow inside frame (optional, for realism)
-        fctx.shadowColor = 'rgba(0,0,0,0.2)';
-        fctx.shadowBlur = 10;
-        fctx.drawImage(canvas, padding, padding);
+        fctx.shadowColor = 'rgba(0,0,0,0.15)';
+        fctx.shadowBlur = 15;
+        fctx.drawImage(canvas, paddingSides, paddingTop);
         fctx.shadowColor = 'transparent';
 
-        if (frame === 'polaroid-rotated') {
-           const rotatedCanvas = document.createElement('canvas');
-           const rctx = rotatedCanvas.getContext('2d')!;
-           // Rotate slightly
-           const angle = (Math.random() * 6 - 3) * Math.PI / 180; // -3 to 3 degrees
-
-           // Make bounding box larger to fit rotated image
-           const absCos = Math.abs(Math.cos(angle));
-           const absSin = Math.abs(Math.sin(angle));
-           rotatedCanvas.width = frameCanvas.width * absCos + frameCanvas.height * absSin;
-           rotatedCanvas.height = frameCanvas.width * absSin + frameCanvas.height * absCos;
-
-           rctx.translate(rotatedCanvas.width/2, rotatedCanvas.height/2);
-           rctx.rotate(angle);
-           rctx.drawImage(frameCanvas, -frameCanvas.width/2, -frameCanvas.height/2);
-
-           finalCanvas = rotatedCanvas;
-        } else {
-           finalCanvas = frameCanvas;
-        }
+        finalCanvas = frameCanvas;
       }
 
       // Download
@@ -168,159 +164,129 @@ export default function PhotoEditor({ photoUrl, photoName, onClose }: PhotoEdito
   return (
     <div className="fixed inset-0 z-[100] bg-black/95 backdrop-blur-xl flex flex-col text-white">
       {/* Header */}
-      <div className="px-6 py-4 flex items-center justify-between border-b border-white/10 shrink-0">
-        <div>
-          <h3 className="text-[16px] font-medium" style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}>
-            Editar Foto
-          </h3>
-          <p className="text-[11px] text-white/50">Edição temporária. O original não será alterado.</p>
+      <div className="px-4 py-4 flex items-center justify-between z-10 shrink-0 absolute top-0 left-0 right-0 pointer-events-none">
+        <div className="pointer-events-auto">
+          {/* Empty left side or could put something here */}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 pointer-events-auto">
           <button
             onClick={handleDownload}
             disabled={isDownloading}
-            className="h-9 px-4 rounded-full bg-white text-black text-[11px] font-semibold uppercase tracking-[0.18em] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="h-10 px-5 rounded-full bg-white text-black text-[12px] font-bold uppercase tracking-[0.15em] flex items-center gap-2 cursor-pointer disabled:opacity-50"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>{isDownloading ? 'Processando...' : 'Baixar Editada'}</span>
+            <Download className="w-4 h-4" />
+            <span>{isDownloading ? 'Processando' : 'Baixar Editada'}</span>
           </button>
           <button
             onClick={onClose}
-            className="w-9 h-9 rounded-full border border-white/20 bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer"
+            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer backdrop-blur-md"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
       </div>
 
-      {/* Main Content: Cropper & Controls */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+      {/* Main Content: Cropper */}
+      <div className="flex-1 relative bg-black overflow-hidden flex items-center justify-center">
+        <div className="absolute inset-0" style={{ filter: previewFilter }}>
+          <Cropper
+            image={photoUrl}
+            crop={crop}
+            zoom={zoom}
+            rotation={rotation}
+            aspect={aspect}
+            onCropChange={setCrop}
+            onCropComplete={onCropComplete}
+            onZoomChange={setZoom}
+            onRotationChange={setRotation}
+            objectFit="contain"
+            style={{ containerStyle: { background: 'black' } }}
+          />
+        </div>
 
-        {/* Editor Preview Area */}
-        <div className="flex-1 relative bg-black/50 overflow-hidden flex items-center justify-center p-4">
-          <div className="absolute inset-0" style={{ filter: previewFilter }}>
-            <Cropper
-              image={photoUrl}
-              crop={crop}
-              zoom={zoom}
-              rotation={rotation}
-              aspect={aspect}
-              onCropChange={setCrop}
-              onCropComplete={onCropComplete}
-              onZoomChange={setZoom}
-              onRotationChange={setRotation}
-              objectFit="contain"
+        {isPolaroid && (
+           <div className="absolute pointer-events-none border-[12px] border-white border-b-[48px] opacity-30 shadow-lg" style={{ width: '80%', height: '80%', maxWidth: '400px', maxHeight: '500px', top: '50%', left: '50%', transform: 'translate(-50%, -50%)'}} />
+        )}
+      </div>
+
+      {/* Bottom Controls */}
+      <div className="w-full bg-[#0a0a0c] p-6 pb-8 flex flex-col gap-6 shrink-0 rounded-t-[24px] shadow-[0_-10px_40px_rgba(0,0,0,0.5)]">
+
+        {/* Sliders */}
+        <div className="flex flex-col gap-5 max-w-md mx-auto w-full">
+          <div className="flex items-center gap-4">
+            <Sun className="w-5 h-5 text-white/70 shrink-0" />
+            <input
+              type="range"
+              min="-100" max="100"
+              value={exposure}
+              onChange={(e) => setExposure(Number(e.target.value))}
+              className="flex-1 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white"
             />
           </div>
 
-          {/* Frame Preview Overlay (Visual only, doesn't affect crop perfectly but gives an idea) */}
-          {frame === 'polaroid' && (
-             <div className="absolute pointer-events-none inset-10 border-[16px] border-white border-b-[60px] opacity-20" />
-          )}
+          <div className="flex items-center gap-4">
+            <Palette className="w-5 h-5 text-white/70 shrink-0" />
+            <input
+              type="range"
+              min="-100" max="100"
+              value={saturation}
+              onChange={(e) => setSaturation(Number(e.target.value))}
+              className="flex-1 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white"
+            />
+          </div>
         </div>
 
-        {/* Sidebar Controls */}
-        <div className="w-full lg:w-[320px] bg-[#09090b] border-l border-white/10 p-5 overflow-y-auto flex flex-col gap-6 shrink-0">
+        {/* Toolbar */}
+        <div className="flex items-center justify-center gap-4 max-w-md mx-auto w-full">
+          <button
+            onClick={handlePolaroidToggle}
+            className={`flex flex-col items-center justify-center p-3 rounded-[14px] border ${isPolaroid ? 'bg-white text-black border-white' : 'bg-white/5 border-white/10 text-white'} transition-colors cursor-pointer w-14 h-14`}
+          >
+            <Frame className="w-6 h-6" />
+          </button>
 
-          {/* Exposure & Saturation */}
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center gap-2 text-[12px] uppercase tracking-[0.15em] text-white/70 mb-1">
-              <SlidersHorizontal className="w-4 h-4" />
-              <span>Cores & Luz</span>
-            </div>
+          <div className="w-[1px] h-8 bg-white/15 mx-1" />
 
-            <div className="flex flex-col gap-2">
-              <div className="flex justify-between text-[11px] text-white/50">
-                <span>Clarear / Escurecer</span>
-                <span>{exposure > 0 ? `+${exposure}` : exposure}</span>
-              </div>
-              <input
-                type="range"
-                min="-100" max="100"
-                value={exposure}
-                onChange={(e) => setExposure(Number(e.target.value))}
-                className="w-full accent-white"
-              />
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <div className="flex justify-between text-[11px] text-white/50">
-                <span>Menos / Mais Cor (Saturação)</span>
-                <span>{saturation > 0 ? `+${saturation}` : saturation}</span>
-              </div>
-              <input
-                type="range"
-                min="-100" max="100"
-                value={saturation}
-                onChange={(e) => setSaturation(Number(e.target.value))}
-                className="w-full accent-white"
-              />
-            </div>
-          </div>
-
-          <hr className="border-white/10" />
-
-          {/* Cropping */}
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-2 text-[12px] uppercase tracking-[0.15em] text-white/70 mb-1">
-              <Crop className="w-4 h-4" />
-              <span>Cortar Formato</span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
+          {!isPolaroid && (
+            <>
               <button
                 onClick={() => setAspect(undefined)}
-                className={`flex flex-col items-center justify-center p-3 rounded-xl border ${aspect === undefined ? 'bg-white/10 border-white/40' : 'bg-transparent border-white/10 text-white/50'} transition-all`}
+                className={`p-3 rounded-[14px] border ${aspect === undefined ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer`}
               >
-                <ImageIcon className="w-5 h-5 mb-1.5" />
-                <span className="text-[9px] uppercase tracking-[0.1em]">Livre</span>
+                <Crop className="w-5 h-5" />
               </button>
               <button
                 onClick={() => setAspect(1)}
-                className={`flex flex-col items-center justify-center p-3 rounded-xl border ${aspect === 1 ? 'bg-white/10 border-white/40' : 'bg-transparent border-white/10 text-white/50'} transition-all`}
+                className={`p-3 rounded-[14px] border ${aspect === 1 ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer`}
               >
-                <Square className="w-5 h-5 mb-1.5" />
-                <span className="text-[9px] uppercase tracking-[0.1em]">Quadrado (1:1)</span>
+                <Square className="w-5 h-5" />
+              </button>
+              <button
+                onClick={() => setAspect(4/5)}
+                className={`p-3 rounded-[14px] border ${aspect === 4/5 ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer`}
+              >
+                <RectangleVertical className="w-5 h-5" />
               </button>
               <button
                 onClick={() => setAspect(9/16)}
-                className={`flex flex-col items-center justify-center p-3 rounded-xl border ${aspect === 9/16 ? 'bg-white/10 border-white/40' : 'bg-transparent border-white/10 text-white/50'} transition-all`}
+                className={`p-3 rounded-[14px] border ${aspect === 9/16 ? 'bg-white/15 border-white/30 text-white' : 'bg-transparent border-transparent text-white/50'} hover:text-white transition-colors cursor-pointer`}
               >
-                <Smartphone className="w-5 h-5 mb-1.5" />
-                <span className="text-[9px] uppercase tracking-[0.1em]">Stories (9:16)</span>
+                <Smartphone className="w-5 h-5" />
               </button>
-            </div>
-          </div>
+            </>
+          )}
 
-          <hr className="border-white/10" />
+          <div className="w-[1px] h-8 bg-white/15 mx-1" />
 
-          {/* Frames */}
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-2 text-[12px] uppercase tracking-[0.15em] text-white/70 mb-1">
-              <Frame className="w-4 h-4" />
-              <span>Molduras Estilosas</span>
-            </div>
-            <div className="flex flex-col gap-2">
-              <button
-                onClick={() => setFrame('none')}
-                className={`flex items-center justify-between p-3 rounded-xl border text-[11px] uppercase tracking-[0.1em] ${frame === 'none' ? 'bg-white/10 border-white/40 text-white' : 'bg-transparent border-white/10 text-white/50'}`}
-              >
-                <span>Sem Moldura</span>
-              </button>
-              <button
-                onClick={() => setFrame('polaroid')}
-                className={`flex items-center justify-between p-3 rounded-xl border text-[11px] uppercase tracking-[0.1em] ${frame === 'polaroid' ? 'bg-white/10 border-white/40 text-white' : 'bg-transparent border-white/10 text-white/50'}`}
-              >
-                <span>Polaroid Clássica</span>
-              </button>
-              <button
-                onClick={() => setFrame('polaroid-rotated')}
-                className={`flex items-center justify-between p-3 rounded-xl border text-[11px] uppercase tracking-[0.1em] ${frame === 'polaroid-rotated' ? 'bg-white/10 border-white/40 text-white' : 'bg-transparent border-white/10 text-white/50'}`}
-              >
-                <span>Polaroid Girada</span>
-              </button>
-            </div>
-          </div>
+          <button
+            onClick={() => setRotation((prev) => (prev + 90) % 360)}
+            className="p-3 rounded-[14px] border bg-transparent border-transparent text-white/70 hover:text-white transition-colors cursor-pointer"
+          >
+            <RotateCw className="w-5 h-5" />
+          </button>
         </div>
+
       </div>
     </div>
   );
