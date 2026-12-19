@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   User,
   X,
+  Pen
 } from 'lucide-react';
 import GalantisHeader from '@/components/GalantisHeader';
 import FotoLinkAuthModal from '@/components/fotolink/FotoLinkAuthModal';
@@ -622,42 +623,45 @@ export default function FotoLinkOrderPage({
                                 </p>
                               </div>
 
-                              <button
-                                type="button"
-                                disabled={isDownloading || batchDownloading}
-                                onClick={() => handleDownloadOne(photo)}
-                                className={`w-full h-11 rounded-[12px] text-[11.5px] font-semibold uppercase tracking-[0.18em] flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                                  isDone
-                                    ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30'
-                                    : 'bg-white text-black hover:bg-white/90 disabled:opacity-50'
-                                }`}
-                              >
-                                {isDownloading ? (
-                                  <>
-                                    <Loader2 className="w-4 h-4 animate-spin" />
-                                    <span>Baixando...</span>
-                                  </>
-                                ) : isDone ? (
-                                  <>
-                                    <Check className="w-4 h-4" />
-                                    <span>Baixar Novamente</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Download className="w-4 h-4" />
-                                    <span>Baixar Original</span>
-                                  </>
-                                )}
-                              </button>
+                              <div className="flex items-center gap-2 w-full">
+                                <button
+                                  type="button"
+                                  disabled={isDownloading || batchDownloading}
+                                  onClick={() => handleDownloadOne(photo)}
+                                  className={`flex-1 h-11 rounded-[12px] text-[11.5px] font-semibold uppercase tracking-[0.18em] flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                                    isDone
+                                      ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30'
+                                      : 'bg-white text-black hover:bg-white/90 disabled:opacity-50'
+                                  }`}
+                                >
+                                  {isDownloading ? (
+                                    <>
+                                      <Loader2 className="w-4 h-4 animate-spin" />
+                                      <span className="truncate">Baixando...</span>
+                                    </>
+                                  ) : isDone ? (
+                                    <>
+                                      <Check className="w-4 h-4" />
+                                      <span className="truncate">Novamente</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Download className="w-4 h-4 shrink-0" />
+                                      <span className="truncate">Baixar Original</span>
+                                    </>
+                                  )}
+                                </button>
 
-                              <button
-                                type="button"
-                                disabled={isDownloading || batchDownloading}
-                                onClick={() => setEditingPhoto(photo)}
-                                className="w-full h-11 rounded-[12px] border border-white/20 bg-transparent text-white text-[11.5px] font-semibold uppercase tracking-[0.18em] flex items-center justify-center gap-2 hover:bg-white/10 transition-colors cursor-pointer"
-                              >
-                                <span>Editar Magicamente</span>
-                              </button>
+                                <button
+                                  type="button"
+                                  disabled={isDownloading || batchDownloading}
+                                  onClick={() => setEditingPhoto(photo)}
+                                  className="w-[48px] shrink-0 h-11 rounded-[12px] border border-white/20 bg-transparent text-white flex items-center justify-center hover:bg-white/10 transition-colors cursor-pointer"
+                                  title="Editar Magicamente"
+                                >
+                                  <Pen className="w-4 h-4" />
+                                </button>
+                              </div>
                             </div>
                           </article>
                         );
