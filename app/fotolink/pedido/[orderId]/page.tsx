@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import GalantisHeader from '@/components/GalantisHeader';
 import FotoLinkAuthModal from '@/components/fotolink/FotoLinkAuthModal';
+import PhotoEditor from '@/components/fotolink/PhotoEditor';
 import { clearPendingOrderTracker } from '@/components/fotolink/PendingOrderWatcher';
 import {
   FotoLinkOrder,
@@ -81,6 +82,9 @@ export default function FotoLinkOrderPage({
 
   // Clean full-resolution preview lightbox (for paid unlocked photos)
   const [cleanLightboxPhoto, setCleanLightboxPhoto] = useState<PurchasedPhotoItem | null>(null);
+
+  // Editor state
+  const [editingPhoto, setEditingPhoto] = useState<PurchasedPhotoItem | null>(null);
 
   const mpPaymentId =
     searchParams.get('payment_id') || searchParams.get('collection_id') || '';
@@ -645,6 +649,15 @@ export default function FotoLinkOrderPage({
                                   </>
                                 )}
                               </button>
+
+                              <button
+                                type="button"
+                                disabled={isDownloading || batchDownloading}
+                                onClick={() => setEditingPhoto(photo)}
+                                className="w-full h-11 rounded-[12px] border border-white/20 bg-transparent text-white text-[11.5px] font-semibold uppercase tracking-[0.18em] flex items-center justify-center gap-2 hover:bg-white/10 transition-colors cursor-pointer"
+                              >
+                                <span>Editar Magicamente</span>
+                              </button>
                             </div>
                           </article>
                         );
@@ -672,6 +685,17 @@ export default function FotoLinkOrderPage({
               </p>
             </div>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCleanLightboxPhoto(null);
+                  setEditingPhoto(cleanLightboxPhoto);
+                }}
+                className="h-9 px-4 rounded-full border border-white/20 bg-black text-white text-[11px] font-semibold uppercase tracking-[0.18em] flex items-center gap-1.5 cursor-pointer hover:bg-white/10"
+              >
+                <span>Editar</span>
+              </button>
               <button
                 type="button"
                 onClick={(e) => {
@@ -724,6 +748,15 @@ export default function FotoLinkOrderPage({
           setNeedsLogin(true);
         }}
       />
+
+      {/* Editor Modal */}
+      {editingPhoto && editingPhoto.originalUrl && (
+        <PhotoEditor
+          photoUrl={editingPhoto.originalUrl}
+          photoName={editingPhoto.originalName}
+          onClose={() => setEditingPhoto(null)}
+        />
+      )}
     </main>
   );
 }
