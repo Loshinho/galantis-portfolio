@@ -501,6 +501,8 @@ function buildEventSummary(
     coverFile: string | null;
     packFrame?: PackFrameId;
     accessCode?: string | null;
+    isFullyFree?: boolean;
+    freePhotosAvailable?: number;
     pricePerPhoto: number;
     discountTiers: DiscountTier[];
     photoCount: number;
@@ -530,6 +532,8 @@ function buildEventSummary(
     coverUrl,
     packFrame: normalizePackFrame(ev.packFrame),
     isPrivate: Boolean(cleanAccessCode),
+    isFullyFree: ev.isFullyFree || false,
+    freePhotosAvailable: ev.freePhotosAvailable || 0,
     pricePerPhoto: ev.pricePerPhoto,
     discountTiers: ev.discountTiers,
     photoCount: ev.photoCount,
