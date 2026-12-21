@@ -75,6 +75,7 @@ export interface FotoLinkOrder {
   eventId: string;
   eventName: string;
   photoIds: string[];
+  photoNames?: string[]; // Added to easily copy original names in admin
   unitPrice: number;
   freePhotosApplied?: number;
   subtotal: number;

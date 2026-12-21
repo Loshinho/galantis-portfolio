@@ -1810,6 +1810,7 @@ export async function validateEventAndPhotoIdsForOrder(
     discountTiers: DiscountTier[];
   };
   validPhotoIds: string[];
+  validPhotoNames: string[];
 } | null> {
   if (!isSafeId(eventId)) return null;
 
@@ -1832,12 +1833,22 @@ export async function validateEventAndPhotoIdsForOrder(
           discountTiers: evDoc.discountTiers,
         },
         validPhotoIds: [],
+        validPhotoNames: [],
       };
     }
 
     const refs = safeReq.map((id) => eventRef.collection('photos').doc(id));
     const snaps = await db.getAll(...refs);
-    const existingSet = new Set(snaps.filter((s) => s.exists).map((s) => s.id));
+
+    const validPhotos = snaps.filter((s) => s.exists).map(s => ({
+      id: s.id,
+      originalName: s.data()?.originalName as string || 'foto.jpg'
+    }));
+
+    const existingSet = new Set(validPhotos.map(p => p.id));
+    const finalReq = safeReq.filter((id) => existingSet.has(id));
+    const validNames = finalReq.map(id => validPhotos.find(p => p.id === id)!.originalName);
+
     return {
       event: {
         id: evDoc.id,
@@ -1847,7 +1858,8 @@ export async function validateEventAndPhotoIdsForOrder(
         pricePerPhoto: evDoc.pricePerPhoto,
         discountTiers: evDoc.discountTiers,
       },
-      validPhotoIds: safeReq.filter((id) => existingSet.has(id)),
+      validPhotoIds: finalReq,
+      validPhotoNames: validNames,
     };
   }
 
@@ -1856,6 +1868,9 @@ export async function validateEventAndPhotoIdsForOrder(
   if (!event) return null;
 
   const validSet = new Set(event.photos.map((p) => p.id));
+  const finalReq = requestedIds.filter((id) => validSet.has(id));
+  const validNames = finalReq.map((id) => event.photos.find((p) => p.id === id)!.originalName);
+
   return {
     event: {
       id: event.id,
@@ -1865,7 +1880,8 @@ export async function validateEventAndPhotoIdsForOrder(
       pricePerPhoto: event.pricePerPhoto,
       discountTiers: event.discountTiers,
     },
-    validPhotoIds: requestedIds.filter((id) => validSet.has(id)),
+    validPhotoIds: finalReq,
+    validPhotoNames: validNames,
   };
 }
 

@@ -1636,18 +1636,49 @@ export default function FotoLinkAdminPanel({
                         {/* Order Expanded Details (Photos Preview) */}
                         {isExpanded && order.photoIds && order.photoIds.length > 0 && (
                           <div className="px-4 pb-4 pt-1 border-t border-white/5">
-                            <p className="text-[10px] uppercase tracking-[0.18em] text-white/40 mb-3 mt-2">
-                              Fotos Adquiridas
-                            </p>
+                            <div className="flex items-center justify-between gap-3 mb-3 mt-2">
+                              <p className="text-[10px] uppercase tracking-[0.18em] text-white/40">
+                                Fotos Adquiridas ({order.photoIds.length})
+                              </p>
+                              {order.photoNames && order.photoNames.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const searchString = order.photoNames.join(' OR ');
+                                    navigator.clipboard.writeText(searchString);
+                                    playUiSoundEffect('feedback-step');
+                                    notify('ok', 'Nomes copiados! Cole na pesquisa da pasta no Windows (ex: DSC_01 OR DSC_02).');
+                                  }}
+                                  className="h-7 px-3 rounded-md bg-white/10 hover:bg-white/20 text-[10px] uppercase tracking-[0.15em] text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+                                >
+                                  <span>Copiar p/ Busca do Windows</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {order.photoNames && order.photoNames.length > 0 && (
+                              <div className="mb-3 px-3 py-2 rounded-lg bg-black/50 border border-white/10 text-[11px] text-white/60 font-mono break-all max-h-24 overflow-y-auto select-all">
+                                {order.photoNames.join(' OR ')}
+                              </div>
+                            )}
+
                             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
-                              {order.photoIds.map((pid: string) => (
-                                <div key={pid} className="aspect-square rounded-[8px] overflow-hidden bg-black/50 border border-white/10">
+                              {order.photoIds.map((pid: string, idx: number) => (
+                                <div key={pid} className="group relative aspect-square rounded-[8px] overflow-hidden bg-black/50 border border-white/10">
                                   <img
                                     src={`/api/fotolink/media/preview/${encodeURIComponent(order.eventId)}/${encodeURIComponent(pid)}`}
                                     alt="Preview"
-                                    className="w-full h-full object-cover opacity-80 hover:opacity-100 transition-opacity"
+                                    className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity"
                                     loading="lazy"
                                   />
+                                  {order.photoNames && (
+                                    <div className="absolute inset-x-0 bottom-0 p-1 bg-gradient-to-t from-black/80 to-transparent">
+                                      <p className="text-[8px] text-white/80 truncate text-center">
+                                        {order.photoNames[idx]}
+                                      </p>
+                                    </div>
+                                  )}
                                 </div>
                               ))}
                             </div>

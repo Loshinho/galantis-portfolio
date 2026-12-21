@@ -111,6 +111,7 @@ export async function POST(req: NextRequest) {
       eventId: validated.event.id,
       eventName: validated.event.name,
       photoIds: validated.validPhotoIds,
+      photoNames: validated.validPhotoNames,
       unitPrice: pricing.unitPrice,
       freePhotosApplied: pricing.freePhotosApplied,
       subtotal: pricing.subtotal,
