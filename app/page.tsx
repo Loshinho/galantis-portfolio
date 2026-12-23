@@ -24,8 +24,6 @@ export default function HomePage() {
 
   const handleSelectBudget = useCallback(() => {
     setMenuOpen(false);
-    setBudgetFirstName('');
-    setBudgetPhoneDigits('');
     setBudgetCardRect(INITIAL_BUDGET_RECT);
     setBudgetPhase('entering');
   }, []);
@@ -64,8 +62,6 @@ export default function HomePage() {
       <InfinitePortfolioCanvas
         menuOpen={menuOpen}
         budgetPhase={budgetPhase}
-        budgetFirstName={budgetFirstName}
-        budgetPhoneDigits={budgetPhoneDigits}
         onBlackoutComplete={handleBlackoutComplete}
         onBudgetExitComplete={handleBudgetExitComplete}
         onRelightComplete={handleRelightComplete}
@@ -76,10 +72,6 @@ export default function HomePage() {
         <BudgetCard
           rect={budgetCardRect}
           menuOpen={menuOpen}
-          firstName={budgetFirstName}
-          phoneDigits={budgetPhoneDigits}
-          onChangeFirstName={setBudgetFirstName}
-          onChangePhoneDigits={setBudgetPhoneDigits}
         />
       )}
     </main>

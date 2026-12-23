@@ -815,27 +815,23 @@ export default function GalantisHeader({
             </div>
           )}
 
-          {/* MENU ITEM 4: ORÇAMENTO (locked / disabled for now) */}
+          {/* MENU ITEM 4: ORÇAMENTO (now unlocked) */}
           {!isBudgetActive && (
             <div className="w-full border-b border-white/15">
               <button
                 type="button"
-                disabled
-                aria-disabled="true"
-                onClick={() => {
-                  void handleSelectBudgetClick;
-                }}
+                onClick={handleSelectBudgetClick}
                 data-testid="menu-item-budget"
-                tabIndex={-1}
-                className="w-full py-3 sm:py-3.5 md:py-4 flex items-center justify-between text-left cursor-not-allowed opacity-45 focus:outline-none"
+                tabIndex={menuOpen ? 0 : -1}
+                className="w-full py-3 sm:py-3.5 md:py-4 flex items-center justify-between text-left cursor-pointer group focus:outline-none"
               >
                 <span
-                  className="text-white/75 uppercase tracking-[0.22em] text-[16px] sm:text-[19px] md:text-[23px] lg:text-[25px] font-normal flex items-center gap-3"
+                  className="text-white/90 group-hover:text-white uppercase tracking-[0.22em] text-[16px] sm:text-[19px] md:text-[23px] lg:text-[25px] font-normal flex items-center gap-3 transition-colors"
                   style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
                 >
                   <span>Orçamento</span>
                 </span>
-                <Lock className="w-4 h-4 sm:w-4.5 sm:h-4.5 md:w-5 md:h-5 text-white/60 stroke-[1.7]" />
+                <ChevronDown className="w-4 h-4 sm:w-5 sm:h-5 md:w-6 md:h-6 text-white/60 group-hover:text-white transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]" />
               </button>
             </div>
           )}

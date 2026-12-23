@@ -25,8 +25,6 @@ import { preloadCustomSoundsFromFolder, DEFAULT_SOUND_FILES } from '@/lib/sound-
 import {
   BudgetCardRect,
   BudgetPhase,
-  computeBudgetFillPercent,
-  formatBrazilianPhone,
 } from '@/components/BudgetCard';
 
 /**
@@ -374,9 +372,7 @@ function renderPromoFrameToCanvas(
  * so it curves natively along the WebGL spherical grid during entrance, menu zoom-out, and exit.
  */
 function renderBudgetCardToCanvas(
-  ctx: CanvasRenderingContext2D,
-  firstName: string,
-  phoneDigits: string
+  ctx: CanvasRenderingContext2D
 ) {
   const W = BUDGET_CANVAS_W;
   const H = BUDGET_CANVAS_H;
@@ -389,116 +385,11 @@ function renderBudgetCardToCanvas(
   drawRoundedRectPath(ctx, 0, 0, W, H, 28);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
-
-  const formattedPhone = formatBrazilianPhone(phoneDigits);
-  const hasStartedInput = firstName.length > 0 || phoneDigits.length > 0;
-  const fillPercent = computeBudgetFillPercent(firstName, phoneDigits);
-
-  const padX = 56;
-  const fieldW = W - padX * 2;
-  const fieldH = 82;
-  const fieldRadius = 24;
-  const labelH = 26;
-  const fieldGap = 34;
-  const titleH = 66;
-  const titleGap = 46;
-
-  const contentH =
-    titleH +
-    titleGap +
-    (labelH + fieldH) +
-    fieldGap +
-    (labelH + fieldH) +
-    (hasStartedInput ? fieldGap + fieldH : 0);
-
-  let y = (H - contentH) * 0.5;
-
-  ctx.save();
-  // Title: "Dados"
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '500 58px Georgia, serif';
-  ctx.fillStyle = '#0a0a0a';
-  ctx.fillText('Dados', W * 0.5, y + titleH * 0.5);
-  y += titleH + titleGap;
-
-  // Helper to draw a labeled input field
-  const drawField = (label: string, value: string, placeholder: string) => {
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
-    ctx.font = '500 18px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = '#737373';
-    ctx.fillText(label, padX + 6, y + 16);
-    y += labelH;
-
-    drawRoundedRectPath(ctx, padX, y, fieldW, fieldH, fieldRadius);
-    ctx.fillStyle = '#f5f5f5';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#e5e5e5';
-    ctx.stroke();
-
-    ctx.textBaseline = 'middle';
-    ctx.font = '400 26px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = value ? '#0a0a0a' : '#a3a3a3';
-    ctx.fillText(value || placeholder, padX + 26, y + fieldH * 0.5 + 1);
-    y += fieldH;
-  };
-
-  drawField('PRIMEIRO NOME', firstName, 'Ex: Maria');
-  y += fieldGap;
-  drawField('TELEFONE / WHATSAPP', formattedPhone, '( 31 ) 9 9000-0000');
-
-  if (hasStartedInput) {
-    y += fieldGap;
-    ctx.save();
-    drawRoundedRectPath(ctx, padX, y, fieldW, fieldH, fieldRadius);
-    ctx.fillStyle = '#f5f5f5';
-    ctx.fill();
-    ctx.clip();
-
-    if (fillPercent > 0) {
-      const fillW = (fieldW * fillPercent) / 100;
-      const grad = ctx.createLinearGradient(0, y, 0, y + fieldH);
-      grad.addColorStop(0, '#2b2b31');
-      grad.addColorStop(0.35, '#0e0e11');
-      grad.addColorStop(0.75, '#040405');
-      grad.addColorStop(1, '#19191f');
-      ctx.fillStyle = grad;
-      ctx.fillRect(padX, y, fillW, fieldH);
-    }
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '500 22px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = '#a3a3a3';
-    ctx.fillText('AVANÇAR  →', W * 0.5, y + fieldH * 0.5 + 1);
-
-    if (fillPercent > 0) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(padX, y, (fieldW * fillPercent) / 100, fieldH);
-      ctx.clip();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText('AVANÇAR  →', W * 0.5, y + fieldH * 0.5 + 1);
-      ctx.restore();
-    }
-    ctx.restore();
-
-    drawRoundedRectPath(ctx, padX, y, fieldW, fieldH, fieldRadius);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = fillPercent >= 100 ? '#000000' : '#e5e5e5';
-    ctx.stroke();
-  }
-
-  ctx.restore();
 }
 
 interface InfinitePortfolioCanvasProps {
   menuOpen?: boolean;
   budgetPhase?: BudgetPhase;
-  budgetFirstName?: string;
-  budgetPhoneDigits?: string;
   onBlackoutComplete?: () => void;
   onBudgetExitComplete?: () => void;
   onRelightComplete?: () => void;
@@ -508,8 +399,6 @@ interface InfinitePortfolioCanvasProps {
 export default function InfinitePortfolioCanvas({
   menuOpen = false,
   budgetPhase = 'idle',
-  budgetFirstName = '',
-  budgetPhoneDigits = '',
   onBlackoutComplete,
   onBudgetExitComplete,
   onRelightComplete,
@@ -520,17 +409,16 @@ export default function InfinitePortfolioCanvas({
   const reservarLinkRef = useRef<HTMLAnchorElement | null>(null);
   const setMenuOpenRef = useRef<((open: boolean) => void) | null>(null);
   const setBudgetPhaseRef = useRef<((phase: BudgetPhase) => void) | null>(null);
-  const updateBudgetTextureRef = useRef<((name: string, phone: string) => void) | null>(null);
+  const updateBudgetTextureRef = useRef<(() => void) | null>(null);
   const onBlackoutCompleteRef = useRef(onBlackoutComplete);
   const onBudgetExitCompleteRef = useRef(onBudgetExitComplete);
   const onRelightCompleteRef = useRef(onRelightComplete);
   const onBudgetCardRectChangeRef = useRef(onBudgetCardRectChange);
-  const budgetFormRef = useRef({ firstName: budgetFirstName, phoneDigits: budgetPhoneDigits });
+
   onBlackoutCompleteRef.current = onBlackoutComplete;
   onBudgetExitCompleteRef.current = onBudgetExitComplete;
   onRelightCompleteRef.current = onRelightComplete;
   onBudgetCardRectChangeRef.current = onBudgetCardRectChange;
-  budgetFormRef.current = { firstName: budgetFirstName, phoneDigits: budgetPhoneDigits };
 
   const [loadProgress, setLoadProgress] = useState(0);
   const [introDone, setIntroDone] = useState(false);
@@ -557,9 +445,9 @@ export default function InfinitePortfolioCanvas({
 
   useEffect(() => {
     if (updateBudgetTextureRef.current) {
-      updateBudgetTextureRef.current(budgetFirstName, budgetPhoneDigits);
+      updateBudgetTextureRef.current();
     }
-  }, [budgetFirstName, budgetPhoneDigits]);
+  }, []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -791,15 +679,15 @@ export default function InfinitePortfolioCanvas({
       visible: false,
     };
 
-    const uploadBudgetTexture = (firstName: string, phoneDigits: string) => {
+    const uploadBudgetTexture = () => {
       if (!budgetCtx || !gl || !budgetTex) return;
-      renderBudgetCardToCanvas(budgetCtx, firstName, phoneDigits);
+      renderBudgetCardToCanvas(budgetCtx);
       gl.bindTexture(gl.TEXTURE_2D, budgetTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, budgetCanvas);
       gl.bindTexture(gl.TEXTURE_2D, null);
     };
 
-    uploadBudgetTexture(budgetFormRef.current.firstName, budgetFormRef.current.phoneDigits);
+    uploadBudgetTexture();
 
     const photoGpuMap = new Map<
       string,
@@ -1615,8 +1503,8 @@ export default function InfinitePortfolioCanvas({
       requestRender();
     };
 
-    updateBudgetTextureRef.current = (name: string, phone: string) => {
-      uploadBudgetTexture(name, phone);
+    updateBudgetTextureRef.current = () => {
+      uploadBudgetTexture();
       if (budgetAnim.phase === 'active' || budgetAnim.phase === 'exiting') {
         requestRender();
       }
@@ -1639,7 +1527,7 @@ export default function InfinitePortfolioCanvas({
         syncBudgetCardOverlayRect(false);
       } else if (nextPhase === 'active') {
         // Pick a vertical photo tile currently off-screen to the right and roll + zoom to center it
-        uploadBudgetTexture(budgetFormRef.current.firstName, budgetFormRef.current.phoneDigits);
+        uploadBudgetTexture();
         const chosen = pickRightOffscreenBudgetTile();
         const goal = computeBudgetTileGoal(chosen);
         budgetAnim.targetTile = chosen;
@@ -1657,7 +1545,7 @@ export default function InfinitePortfolioCanvas({
         state.vy = 0;
         syncBudgetCardOverlayRect(false);
       } else if (nextPhase === 'exiting') {
-        uploadBudgetTexture(budgetFormRef.current.firstName, budgetFormRef.current.phoneDigits);
+        uploadBudgetTexture();
         const colW =
           (budgetAnim.targetTile && layout.columns[budgetAnim.targetTile.colIndex]?.width) || 360;
         budgetAnim.exitStartPanX = state.panX;
@@ -2000,6 +1888,18 @@ export default function InfinitePortfolioCanvas({
       }
     };
 
+    const handleBudgetSpinEvent = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      const direction = customEvent.detail?.direction === 'next' ? -1 : 1;
+
+      // Inject velocity to spin the sphere in the background
+      state.vx = direction * 450;
+
+      // Optionally adjust focus or something to make it look active, but
+      // just injecting vx is enough to make the background tiles spin.
+      requestRender();
+    };
+
     const onResize = () => {
       syncDimensions();
       renderFrame();
@@ -2020,6 +1920,7 @@ export default function InfinitePortfolioCanvas({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('resize', onResize);
+    window.addEventListener('fotolink-budget-spin', handleBudgetSpinEvent);
 
     return () => {
       isMounted = false;
@@ -2042,6 +1943,7 @@ export default function InfinitePortfolioCanvas({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('fotolink-budget-spin', handleBudgetSpinEvent);
       if (gl) {
         photoGpuMap.forEach((entry) => {
           if (entry.tex) gl.deleteTexture(entry.tex);
