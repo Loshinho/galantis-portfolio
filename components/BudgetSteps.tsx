@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ArrowRight, ArrowLeft, Loader2, CheckCircle2, ChevronRight } from 'lucide-react';
+import { ArrowRight, ArrowLeft, Loader2, CheckCircle2, ChevronRight, Lock } from 'lucide-react';
 import { playUiSoundEffect } from '@/lib/sound-effects';
 import FotoLinkAuthModal from '@/components/fotolink/FotoLinkAuthModal';
 import { SessionUser, FotoLinkOrder } from '@/lib/fotolink-types';
@@ -102,25 +102,25 @@ export default function BudgetSteps({ onSpinNext, onSpinPrev }: BudgetStepsProps
   );
 
   const renderFormatStep = () => (
-    <div className="flex flex-col h-full animate-fade-in">
-      <button onClick={() => handlePrev(0)} className="self-start text-neutral-400 mb-2 p-1 hover:text-black transition-colors"><ArrowLeft className="w-5 h-5"/></button>
-      <h2 className="text-[28px] font-medium mb-6" style={{ fontFamily: 'var(--font-cormorant)' }}>O que você procura?</h2>
+    <div className="flex flex-col h-full animate-fade-in relative pt-10">
+      <button onClick={() => handlePrev(0)} className="absolute top-0 left-0 text-neutral-400 p-2 -ml-2 hover:text-black transition-colors"><ArrowLeft className="w-5 h-5"/></button>
 
-      <div className="grid grid-cols-2 gap-4 flex-1">
+      <div className="flex flex-col gap-3 flex-1 pb-4">
         <button
           onClick={() => { setFormat('fotos'); handleNext(2); }}
-          className="border border-neutral-200 rounded-[18px] p-5 flex flex-col items-center justify-center gap-3 hover:border-black hover:bg-neutral-50 transition-all group"
+          className="flex-1 rounded-[16px] border border-neutral-200 bg-white text-black flex flex-col items-center justify-center hover:border-black transition-colors"
         >
-          <div className="w-12 h-12 rounded-full bg-neutral-100 flex items-center justify-center group-hover:bg-black group-hover:text-white transition-colors">📸</div>
-          <span className="text-[14px] font-medium tracking-[0.1em] uppercase">Fotos</span>
+          <span className="text-[26px] sm:text-[32px] font-semibold tracking-[0.2em] uppercase">FOTO</span>
         </button>
 
         <button
           disabled
-          className="border border-neutral-100 bg-neutral-50/50 rounded-[18px] p-5 flex flex-col items-center justify-center gap-3 opacity-60 cursor-not-allowed"
+          className="flex-1 rounded-[16px] bg-black text-white flex flex-col items-center justify-center opacity-85 cursor-not-allowed"
         >
-          <div className="w-12 h-12 rounded-full bg-neutral-200 flex items-center justify-center text-neutral-400">🎥</div>
-          <span className="text-[14px] font-medium tracking-[0.1em] uppercase text-neutral-400">Vídeos (Em breve)</span>
+          <div className="flex items-center gap-4">
+            <span className="text-[26px] sm:text-[32px] font-semibold tracking-[0.2em] uppercase">VÍDEO</span>
+            <Lock className="w-6 h-6 stroke-[2.5]" />
+          </div>
         </button>
       </div>
     </div>

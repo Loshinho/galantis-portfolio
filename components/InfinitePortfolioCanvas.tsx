@@ -1892,14 +1892,24 @@ export default function InfinitePortfolioCanvas({
 
     const handleBudgetSpinEvent = (e: Event) => {
       const customEvent = e as CustomEvent;
-      const direction = customEvent.detail?.direction === 'next' ? -1 : 1;
+      const direction = customEvent.detail?.direction === 'next' ? 1 : -1;
 
-      // Inject velocity to spin the sphere in the background
-      state.vx = direction * 450;
-
-      // Optionally adjust focus or something to make it look active, but
-      // just injecting vx is enough to make the background tiles spin.
-      requestRender();
+      if (budgetAnim.phase === 'active') {
+        uploadBudgetTexture();
+        const chosen = pickOffscreenBudgetTile(direction);
+        if (chosen) {
+          const goal = computeBudgetTileGoal(chosen);
+          budgetAnim.targetTile = chosen;
+          state.targetPanX = goal.goalPanX;
+          state.targetPanY = goal.goalPanY;
+          if (!state.menuOpen) {
+            state.zoomScale = goal.goalZoom;
+          }
+          state.vx = direction * -600; // Strong impulse to spin background
+          syncBudgetCardOverlayRect(false);
+          requestRender();
+        }
+      }
     };
 
     const onResize = () => {
