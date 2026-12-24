@@ -917,14 +917,14 @@ export default function InfinitePortfolioCanvas({
       const item = col.items[tile.itemIndex] || col.items[0];
 
       const isCompact = viewportW < 640;
-      const topSafe = isCompact ? 104 : 136;
+      const topSafe = isCompact ? 80 : 136;
       const bottomSafe = isCompact ? 24 : 36;
-      const maxCardW = isCompact ? viewportW - 32 : Math.min(440, viewportW - 64);
+      const maxCardW = isCompact ? Math.min(viewportW - 48, 380) : Math.min(440, viewportW - 64);
       const maxCardH = Math.max(360, viewportH - topSafe - bottomSafe);
 
       const desiredZoomByW = maxCardW / col.width;
       const desiredZoomByH = maxCardH / item.height;
-      const goalZoom = Math.max(1.12, Math.min(1.85, desiredZoomByW, desiredZoomByH));
+      const goalZoom = isCompact ? Math.min(1.4, desiredZoomByW, desiredZoomByH) : Math.max(1.12, Math.min(1.85, desiredZoomByW, desiredZoomByH));
 
       const finalCardH = item.height * goalZoom;
       const minCenterY = topSafe + finalCardH * 0.5;
@@ -949,11 +949,12 @@ export default function InfinitePortfolioCanvas({
       return { goalPanX, goalPanY, goalZoom };
     };
 
-    const pickRightOffscreenBudgetTile = (): BudgetTileRef => {
+    const pickOffscreenBudgetTile = (direction: number): BudgetTileRef | null => {
       const { totalPeriodWidth, totalPeriodHeight, columns, initialPanX, initialPanY } = layout;
-      const rightEdgeMinX = viewportW + 28;
-      const rightEdgeMaxX = viewportW + Math.max(totalPeriodWidth, viewportW * 1.4);
-      const baseWrapX = Math.floor((rightEdgeMinX - state.panX) / totalPeriodWidth);
+
+      const edgeMinX = direction > 0 ? viewportW + 28 : -totalPeriodWidth;
+      const edgeMaxX = direction > 0 ? viewportW + totalPeriodWidth * 1.4 : -28;
+      const baseWrapX = Math.floor((edgeMinX - state.panX) / totalPeriodWidth);
 
       let bestTile: BudgetTileRef | null = null;
       let bestScore = Infinity;
@@ -963,9 +964,8 @@ export default function InfinitePortfolioCanvas({
         for (let c = 0; c < columns.length; c++) {
           const col = columns[c];
           const screenX = periodBaseX + col.xOffset + state.panX;
-          if (screenX < rightEdgeMinX || screenX > rightEdgeMaxX) {
-            continue;
-          }
+          if (direction > 0 && (screenX < edgeMinX || screenX > edgeMaxX)) continue;
+          if (direction < 0 && (screenX + col.width > edgeMaxX || screenX + col.width < edgeMinX)) continue;
 
           const alternatingShiftY = computeColumnVerticalShift(
             col.colIndex,
@@ -986,8 +986,8 @@ export default function InfinitePortfolioCanvas({
               if (item.height < col.width * 1.2) continue;
 
               const tileCenterY = periodBaseY + item.yOffset + colPanY + item.height * 0.5;
-              const score =
-                (screenX - rightEdgeMinX) * 1.0 + Math.abs(tileCenterY - viewportH * 0.5) * 1.15;
+              const distFromEdge = direction > 0 ? (screenX - edgeMinX) : (edgeMaxX - (screenX + col.width));
+              const score = distFromEdge * 1.0 + Math.abs(tileCenterY - viewportH * 0.5) * 1.15;
               if (score < bestScore) {
                 bestScore = score;
                 bestTile = {
@@ -1187,9 +1187,9 @@ export default function InfinitePortfolioCanvas({
                 );
                 const tOff = 0.08 + r * 1.74;
                 const fadeDur = 0.16;
-                tileBrightness = 1.0 - smoothstep01((budgetAnim.elapsed - tOff) / fadeDur);
+                tileBrightness = 1.0 - 0.7 * smoothstep01((budgetAnim.elapsed - tOff) / fadeDur);
               } else if (budgetAnim.phase === 'active' || budgetAnim.phase === 'exiting') {
-                tileBrightness = 0.0;
+                tileBrightness = 0.3;
               } else if (budgetAnim.phase === 'relighting') {
                 const r = tileRandomHash(
                   col.colIndex,
@@ -1200,7 +1200,7 @@ export default function InfinitePortfolioCanvas({
                 );
                 const tOn = 0.08 + r * 1.66;
                 const fadeDur = 0.22;
-                tileBrightness = smoothstep01((budgetAnim.elapsed - tOn) / fadeDur);
+                tileBrightness = 0.3 + 0.7 * smoothstep01((budgetAnim.elapsed - tOn) / fadeDur);
               }
 
               const perTileScale = state.tileScale;
@@ -1528,22 +1528,24 @@ export default function InfinitePortfolioCanvas({
       } else if (nextPhase === 'active') {
         // Pick a vertical photo tile currently off-screen to the right and roll + zoom to center it
         uploadBudgetTexture();
-        const chosen = pickRightOffscreenBudgetTile();
-        const goal = computeBudgetTileGoal(chosen);
-        budgetAnim.targetTile = chosen;
-        budgetAnim.startPanX = state.panX;
-        budgetAnim.startPanY = state.panY;
-        budgetAnim.startZoom = state.zoomScale;
-        budgetAnim.startColumnShift = state.columnShiftOffset;
-        budgetAnim.goalPanX = goal.goalPanX;
-        budgetAnim.goalPanY = goal.goalPanY;
-        budgetAnim.goalZoom = goal.goalZoom;
-        budgetAnim.focus = 0;
-        state.isDragging = false;
-        state.isPressed = false;
-        state.vx = 0;
-        state.vy = 0;
-        syncBudgetCardOverlayRect(false);
+        const chosen = pickOffscreenBudgetTile(1);
+        if (chosen) {
+          const goal = computeBudgetTileGoal(chosen);
+          budgetAnim.targetTile = chosen;
+          budgetAnim.startPanX = state.panX;
+          budgetAnim.startPanY = state.panY;
+          budgetAnim.startZoom = state.zoomScale;
+          budgetAnim.startColumnShift = state.columnShiftOffset;
+          budgetAnim.goalPanX = goal.goalPanX;
+          budgetAnim.goalPanY = goal.goalPanY;
+          budgetAnim.goalZoom = goal.goalZoom;
+          budgetAnim.focus = 0;
+          state.isDragging = false;
+          state.isPressed = false;
+          state.vx = 0;
+          state.vy = 0;
+          syncBudgetCardOverlayRect(false);
+        }
       } else if (nextPhase === 'exiting') {
         uploadBudgetTexture();
         const colW =
