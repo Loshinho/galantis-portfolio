@@ -23,7 +23,7 @@ interface GalantisHeaderProps {
   isBudgetActive?: boolean;
   onSelectBudget?: () => void;
   onSelectHome?: () => void;
-  currentPage?: 'home' | 'fotolink';
+  currentPage?: 'home' | 'fotolink' | 'sorteio';
   rightSlot?: React.ReactNode;
 }
 
@@ -445,7 +445,7 @@ export default function GalantisHeader({
         }}
       >
         <h1 className="select-none flex items-center">
-          {currentPage === 'fotolink' ? (
+          {currentPage !== 'home' ? (
             <Link href="/" className="pointer-events-auto flex items-center focus:outline-none">
               <img
                 src="/logo/logo.png"
@@ -528,10 +528,10 @@ export default function GalantisHeader({
             transitionDelay: menuOpen ? '80ms' : '0ms',
           }}
         >
-          {/* SHORTCUT ITEM: INÍCIO (shown when user is on Orçamento or FotoLink page) */}
-          {(isBudgetActive || currentPage === 'fotolink') && (
+          {/* SHORTCUT ITEM: INÍCIO (shown when user is on Orçamento, FotoLink or Sorteio page) */}
+          {(isBudgetActive || currentPage !== 'home') && (
             <div className="w-full border-b border-white/15">
-              {currentPage === 'fotolink' ? (
+              {currentPage !== 'home' ? (
                 <Link
                   href="/"
                   onClick={() => {
@@ -809,6 +809,31 @@ export default function GalantisHeader({
                   style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
                 >
                   FotoLink
+                </span>
+                <ChevronDown className="w-4 h-4 sm:w-5 sm:h-5 md:w-6 md:h-6 text-white/60 group-hover:text-white -rotate-90 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]" />
+              </Link>
+            </div>
+          )}
+
+          {/* MENU ITEM 3B: SORTEIO AUDITÁVEL */}
+          {currentPage !== 'sorteio' && (
+            <div className="w-full border-b border-white/15">
+              <Link
+                href="/sorteio"
+                onClick={() => {
+                  triggerSound('menu-close');
+                  setActiveSection(null);
+                  onToggleMenu();
+                }}
+                data-testid="menu-item-sorteio"
+                tabIndex={menuOpen ? 0 : -1}
+                className="w-full py-3 sm:py-3.5 md:py-4 flex items-center justify-between text-left cursor-pointer group focus:outline-none"
+              >
+                <span
+                  className="text-white/90 group-hover:text-white uppercase tracking-[0.22em] text-[16px] sm:text-[19px] md:text-[23px] lg:text-[25px] font-normal transition-colors"
+                  style={{ fontFamily: 'var(--font-cormorant), Georgia, serif' }}
+                >
+                  Sorteio
                 </span>
                 <ChevronDown className="w-4 h-4 sm:w-5 sm:h-5 md:w-6 md:h-6 text-white/60 group-hover:text-white -rotate-90 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]" />
               </Link>
