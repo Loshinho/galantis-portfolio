@@ -1566,6 +1566,7 @@ export default function FotoLinkEventGalleryPage({
       {/* Protected Individual Photo Lightbox */}
       {event && !locked && (
         <PhotoLightbox
+          eventId={event.id}
           photos={lightboxPhotosOverride ?? displayedPhotos}
           currentIndex={lightboxIndex}
           selectedIds={selectedIds}

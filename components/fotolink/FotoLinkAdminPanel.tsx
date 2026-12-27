@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Calendar,
   Check,
+  Cpu,
   Edit3,
   HardDrive,
   ImagePlus,
@@ -18,6 +19,7 @@ import {
   Trash2,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   DiscountTier,
@@ -33,8 +35,17 @@ import {
   sanitizeAccessCode,
 } from '@/lib/fotolink-types';
 import { PACK_PHOTO_WINDOW_STYLE } from '@/components/fotolink/StickerPackEventCard';
-import { generateWatermarkedPreviewLocally } from '@/lib/fotolink-watermark';
-import { ensureFaceModelsLoaded, extractAllFaceDescriptors } from '@/lib/fotolink-face';
+import {
+  WatermarkWorkerPool,
+  decodePhotoOnceForPipeline,
+  drawDecodedPhotoToCleanCanvas,
+  finalizeCleanCanvasToPreviewBlob,
+} from '@/lib/fotolink-watermark';
+import {
+  ensureFaceModelsLoaded,
+  extractAllFaceDescriptors,
+  getActiveFaceBackend,
+} from '@/lib/fotolink-face';
 import { playUiSoundEffect } from '@/lib/sound-effects';
 
 export interface AdminStats {
@@ -93,17 +104,29 @@ export default function FotoLinkAdminPanel({
   const [eventPhotos, setEventPhotos] = useState<PublicPhotoItem[]>([]);
   const [loadingPhotos, setLoadingPhotos] = useState(false);
   const [uploadBehavior, setUploadBehavior] = useState<'skip' | 'overwrite'>('skip');
+  const [detectFacesOnUpload, setDetectFacesOnUpload] = useState(true);
+  const [uploadConcurrency, setUploadConcurrency] = useState<2 | 4 | 6>(4);
   const [adminOrders, setAdminOrders] = useState<any[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [failedUploads, setFailedUploads] = useState<string[]>([]);
   const [uploadProgress, setUploadProgress] = useState<{
     active: boolean;
+    processed: number;
     current: number;
     total: number;
     currentFile: string;
     stage: string;
-  }>({ active: false, current: 0, total: 0, currentFile: '', stage: '' });
+    backendLabel?: string;
+    photosPerMin?: number;
+  }>({
+    active: false,
+    processed: 0,
+    current: 0,
+    total: 0,
+    currentFile: '',
+    stage: '',
+  });
 
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const photosInputRef = useRef<HTMLInputElement | null>(null);
@@ -373,9 +396,122 @@ export default function FotoLinkAdminPanel({
   };
 
   /**
-   * Local dual-copy upload pipeline:
-   * For each selected image, generates locally on Canvas a low-res copy with "GALANTIS" watermark
-   * and uploads the linked pair (original full-res + watermarked preview) to the server.
+   * Uploads one already-prepared photo pair (original + watermarked preview + optional face descriptors)
+   * directly to Firebase Storage Signed URLs (or local API fallback) with 1 automatic retry.
+   */
+  const uploadPreparedPhotoPair = async (
+    eventId: string,
+    item: {
+      originalFile: File;
+      previewBlob: Blob;
+      width: number;
+      height: number;
+      faceDescriptors: number[][] | null;
+    }
+  ): Promise<PublicPhotoItem | null> => {
+    const attemptUpload = async (): Promise<PublicPhotoItem | null> => {
+      let uploadRes: Response | null = null;
+      const prepRes = await fetch(
+        `/api/fotolink/admin/events/${encodeURIComponent(eventId)}/photos/upload-url`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            originalName: item.originalFile.name,
+            originalMimeType: item.originalFile.type || 'image/jpeg',
+          }),
+        }
+      );
+
+      const prepData = prepRes.ok ? await prepRes.json().catch(() => null) : null;
+
+      if (
+        prepData?.mode === 'firebase' &&
+        prepData.originalUploadUrl &&
+        prepData.previewUploadUrl
+      ) {
+        const [origPut, prevPut] = await Promise.all([
+          fetch(prepData.originalUploadUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': prepData.originalContentType || 'image/jpeg' },
+            body: item.originalFile,
+          }),
+          fetch(prepData.previewUploadUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': prepData.previewContentType || 'image/jpeg' },
+            body: item.previewBlob,
+          }),
+        ]);
+
+        if (origPut.ok && prevPut.ok) {
+          uploadRes = await fetch(
+            `/api/fotolink/admin/events/${encodeURIComponent(eventId)}/photos`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                photoId: prepData.photoId,
+                originalName: item.originalFile.name,
+                originalFileName: prepData.originalFileName,
+                previewFileName: prepData.previewFileName,
+                width: item.width,
+                height: item.height,
+                originalSizeBytes: item.originalFile.size,
+                previewSizeBytes: item.previewBlob.size,
+                ...(item.faceDescriptors !== null
+                  ? { faceDescriptors: item.faceDescriptors }
+                  : {}),
+              }),
+            }
+          );
+        }
+      } else {
+        const formData = new FormData();
+        formData.append('original', item.originalFile, item.originalFile.name);
+        formData.append('preview', item.previewBlob, `preview_${item.originalFile.name}.jpg`);
+        formData.append('originalName', item.originalFile.name);
+        formData.append('width', String(item.width));
+        formData.append('height', String(item.height));
+        if (item.faceDescriptors !== null) {
+          formData.append('faceDescriptors', JSON.stringify(item.faceDescriptors));
+        }
+
+        uploadRes = await fetch(
+          `/api/fotolink/admin/events/${encodeURIComponent(eventId)}/photos`,
+          {
+            method: 'POST',
+            body: formData,
+          }
+        );
+      }
+
+      if (uploadRes && uploadRes.ok) {
+        const data = await uploadRes.json().catch(() => null);
+        return data?.photo || null;
+      }
+      return null;
+    };
+
+    try {
+      const first = await attemptUpload();
+      if (first) return first;
+      // 1 automatic retry for transient network hiccups
+      return await attemptUpload();
+    } catch {
+      try {
+        return await attemptUpload();
+      } catch {
+        return null;
+      }
+    }
+  };
+
+  /**
+   * TURBO PRODUCER -> CONSUMER PIPELINE:
+   * - Single hardware-accelerated decode per photo (createImageBitmap)
+   * - GPU WebGL face detection on the clean 960px canvas BEFORE watermarking the same canvas
+   * - Multi-core OffscreenCanvas Web Workers when running in Express mode (no face scan during upload)
+   * - RAM buffer (up to 2x concurrency) feeding 2/4/6 parallel direct Firebase Storage uploads
    */
   const handleBatchPhotoUpload = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0 || !managingEvent) return;
@@ -388,183 +524,278 @@ export default function FotoLinkAdminPanel({
       filesToProcess = files.filter((f) => !existingNames.has(f.name));
 
       if (filesToProcess.length === 0) {
-        notify('ok', 'Todas as fotos selecionadas já foram enviadas. Foram ignoradas (Pular ativado).');
+        notify(
+          'ok',
+          'Todas as fotos selecionadas já foram enviadas. Foram ignoradas (Pular ativado).'
+        );
         return;
       }
     }
 
+    const eventId = managingEvent.id;
+    const addWatermark = !managingEvent.isFullyFree;
+    const total = filesToProcess.length;
+    const concurrency = uploadConcurrency;
+    const maxRamBuffer = concurrency * 2;
+    const startTimeMs = Date.now();
+
     setFeedbackMsg(null);
+    setFailedUploads([]);
     setUploadProgress({
       active: true,
+      processed: 0,
       current: 0,
-      total: filesToProcess.length,
+      total,
       currentFile: filesToProcess[0].name,
-      stage: 'Carregando IA de reconhecimento facial gratuita...',
+      stage: detectFacesOnUpload
+        ? 'Ativando GPU (WebGL) e carregando IA facial...'
+        : 'Iniciando núcleos paralelos de marca d’água...',
     });
 
-    // Preload open-source face models once before looping (silently falls back if unavailable)
     let faceModelsReady = false;
-    try {
-      await ensureFaceModelsLoaded();
-      faceModelsReady = true;
-    } catch {
-      faceModelsReady = false;
-    }
-
-    let uploadedCount = 0;
-    let failedCount = 0;
-
-    for (let i = 0; i < filesToProcess.length; i++) {
-      const file = filesToProcess[i];
+    if (detectFacesOnUpload) {
       try {
-        setUploadProgress({
-          active: true,
-          current: i + 1,
-          total: filesToProcess.length,
-          currentFile: file.name,
-          stage: 'Gerando 2ª via com marca d’água GALANTIS...',
-        });
-
-        const processed = await generateWatermarkedPreviewLocally(file, !managingEvent.isFullyFree);
-
-        let faceDescriptors: number[][] | null = null;
-        if (faceModelsReady) {
-          setUploadProgress({
-            active: true,
-            current: i + 1,
-            total: filesToProcess.length,
-            currentFile: file.name,
-            stage: 'Detectando rostos gratuitamente (IA local)...',
-          });
-          try {
-            faceDescriptors = await extractAllFaceDescriptors(file);
-          } catch {
-            faceDescriptors = null;
-          }
-        }
-
-        setUploadProgress({
-          active: true,
-          current: i + 1,
-          total: files.length,
-          currentFile: file.name,
-          stage: 'Enviando original + prévia linkadas...',
-        });
-
-        // Try direct cloud upload (Firebase Storage Signed PUT URLs) first so large originals bypass Vercel's 4.5 MB limit
-        let uploadRes: Response | null = null;
-        const prepRes = await fetch(
-          `/api/fotolink/admin/events/${encodeURIComponent(managingEvent.id)}/photos/upload-url`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              originalName: file.name,
-              originalMimeType: file.type || 'image/jpeg',
-            }),
-          }
-        );
-
-        const prepData = prepRes.ok ? await prepRes.json().catch(() => null) : null;
-
-        if (prepData?.mode === 'firebase' && prepData.originalUploadUrl && prepData.previewUploadUrl) {
-          const [origPut, prevPut] = await Promise.all([
-            fetch(prepData.originalUploadUrl, {
-              method: 'PUT',
-              headers: { 'Content-Type': prepData.originalContentType || 'image/jpeg' },
-              body: processed.originalFile,
-            }),
-            fetch(prepData.previewUploadUrl, {
-              method: 'PUT',
-              headers: { 'Content-Type': prepData.previewContentType || 'image/jpeg' },
-              body: processed.previewBlob,
-            }),
-          ]);
-
-          if (origPut.ok && prevPut.ok) {
-            uploadRes = await fetch(
-              `/api/fotolink/admin/events/${encodeURIComponent(managingEvent.id)}/photos`,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  photoId: prepData.photoId,
-                  originalName: file.name,
-                  originalFileName: prepData.originalFileName,
-                  previewFileName: prepData.previewFileName,
-                  width: processed.width,
-                  height: processed.height,
-                  originalSizeBytes: processed.originalFile.size,
-                  previewSizeBytes: processed.previewBlob.size,
-                  ...(faceDescriptors !== null ? { faceDescriptors } : {}),
-                }),
-              }
-            );
-          }
-        } else {
-          const formData = new FormData();
-          formData.append('original', processed.originalFile, file.name);
-          formData.append('preview', processed.previewBlob, `preview_${file.name}.jpg`);
-          formData.append('originalName', file.name);
-          formData.append('width', String(processed.width));
-          formData.append('height', String(processed.height));
-          if (faceDescriptors !== null) {
-            formData.append('faceDescriptors', JSON.stringify(faceDescriptors));
-          }
-
-          uploadRes = await fetch(
-            `/api/fotolink/admin/events/${encodeURIComponent(managingEvent.id)}/photos`,
-            {
-              method: 'POST',
-              body: formData,
-            }
-          );
-        }
-
-        if (uploadRes && uploadRes.ok) {
-          const data = await uploadRes.json();
-          if (data.photo) {
-            setEventPhotos((prev) => [...prev, data.photo]);
-          }
-          uploadedCount += 1;
-        } else {
-          failedCount += 1;
-          setFailedUploads((prev) => [...prev, file.name]);
-        }
+        await ensureFaceModelsLoaded();
+        faceModelsReady = true;
       } catch {
-        failedCount += 1;
-        setFailedUploads((prev) => [...prev, file.name]);
+        faceModelsReady = false;
       }
     }
 
-    setUploadProgress({
-      active: false,
-      current: 0,
-      total: 0,
-      currentFile: '',
-      stage: '',
+    const backendLabel = faceModelsReady
+      ? `${getActiveFaceBackend()} + ${concurrency}x Uploads`
+      : `Multi-Core CPU + ${concurrency}x Uploads`;
+
+    type PreparedUploadItem = {
+      originalFile: File;
+      previewBlob: Blob;
+      width: number;
+      height: number;
+      faceDescriptors: number[][] | null;
+    };
+
+    const readyQueue: PreparedUploadItem[] = [];
+    let producerDone = false;
+    let processedCount = 0;
+    let uploadedCount = 0;
+    let failedCount = 0;
+    let lastFileName = filesToProcess[0].name;
+
+    const queueResolvers: Array<() => void> = [];
+    const spaceResolvers: Array<() => void> = [];
+
+    const notifyQueue = () => {
+      while (queueResolvers.length > 0) queueResolvers.shift()?.();
+    };
+    const notifySpace = () => {
+      while (spaceResolvers.length > 0) spaceResolvers.shift()?.();
+    };
+
+    const updateProgressUI = (stage: string, fileName?: string) => {
+      if (fileName) lastFileName = fileName;
+      const elapsedMin = Math.max(0.05, (Date.now() - startTimeMs) / 60000);
+      const completed = uploadedCount + failedCount;
+      const speed = completed >= 2 ? Math.round(completed / elapsedMin) : undefined;
+      setUploadProgress({
+        active: true,
+        processed: processedCount,
+        current: completed,
+        total,
+        currentFile: lastFileName,
+        stage,
+        backendLabel,
+        photosPerMin: speed,
+      });
+    };
+
+    const enqueuePrepared = async (item: PreparedUploadItem) => {
+      while (readyQueue.length >= maxRamBuffer) {
+        await new Promise<void>((r) => spaceResolvers.push(r));
+      }
+      readyQueue.push(item);
+      processedCount += 1;
+      updateProgressUI(
+        `Turbo ativo (${readyQueue.length} em RAM aguardando envio)...`,
+        item.originalFile.name
+      );
+      notifyQueue();
+    };
+
+    const dequeuePrepared = async (): Promise<PreparedUploadItem | null> => {
+      while (readyQueue.length === 0) {
+        if (producerDone) return null;
+        await new Promise<void>((r) => queueResolvers.push(r));
+      }
+      const next = readyQueue.shift()!;
+      notifySpace();
+      return next;
+    };
+
+    // CONSUMER POOL: N parallel direct cloud uploads running simultaneously
+    const uploadWorkers = Array.from({ length: concurrency }, async () => {
+      while (true) {
+        const item = await dequeuePrepared();
+        if (!item) break;
+
+        const savedPhoto = await uploadPreparedPhotoPair(eventId, item);
+        if (savedPhoto) {
+          uploadedCount += 1;
+          setEventPhotos((prev) => [...prev, savedPhoto]);
+        } else {
+          failedCount += 1;
+          setFailedUploads((prev) => [...prev, item.originalFile.name]);
+        }
+
+        updateProgressUI(
+          `Enviando ${concurrency} fotos em paralelo para a nuvem...`,
+          item.originalFile.name
+        );
+      }
     });
 
-    if (photosInputRef.current) {
-      photosInputRef.current.value = '';
+    // PRODUCER STAGE: prepares photos ahead of the network using GPU + multi-core CPU + RAM buffer
+    const runProducer = async () => {
+      if (faceModelsReady) {
+        // Single-decode GPU path: pre-decode up to 3 upcoming JPEGs in parallel via hardware createImageBitmap
+        const reusableCanvas = document.createElement('canvas');
+        const prefetchWindow = 3;
+        const decodedPromises = new Map<
+          number,
+          Promise<{ source: ImageBitmap | HTMLImageElement; width: number; height: number }>
+        >();
+
+        const ensurePrefetch = (startIdx: number) => {
+          for (
+            let j = startIdx;
+            j < Math.min(total, startIdx + prefetchWindow);
+            j++
+          ) {
+            if (!decodedPromises.has(j)) {
+              decodedPromises.set(j, decodePhotoOnceForPipeline(filesToProcess[j]));
+            }
+          }
+        };
+
+        ensurePrefetch(0);
+
+        for (let i = 0; i < total; i++) {
+          const file = filesToProcess[i];
+          ensurePrefetch(i + 1);
+          try {
+            const decoded = await decodedPromises.get(i)!;
+            decodedPromises.delete(i);
+
+            // 1) Draw ONCE to clean 960px canvas (frees 24MP ImageBitmap immediately)
+            const frame = drawDecodedPhotoToCleanCanvas(decoded, reusableCanvas);
+
+            // 2) Run GPU WebGL face recognition directly on that clean 960px canvas (ZERO second decode!)
+            let faceDescriptors: number[][] | null = null;
+            try {
+              faceDescriptors = await extractAllFaceDescriptors(frame.canvas);
+            } catch {
+              faceDescriptors = null;
+            }
+
+            // 3) Stamp GALANTIS watermark onto the exact same canvas & encode JPEG preview
+            const previewBlob = await finalizeCleanCanvasToPreviewBlob(frame, addWatermark);
+
+            await enqueuePrepared({
+              originalFile: file,
+              previewBlob,
+              width: frame.width,
+              height: frame.height,
+              faceDescriptors,
+            });
+          } catch {
+            decodedPromises.delete(i);
+            failedCount += 1;
+            processedCount += 1;
+            setFailedUploads((prev) => [...prev, file.name]);
+            updateProgressUI('Falha ao processar foto localmente...', file.name);
+          }
+        }
+      } else {
+        // Express Mode: 100% Multi-core OffscreenCanvas Worker Pool (no face scan during upload)
+        const pool = new WatermarkWorkerPool(concurrency);
+        let nextFileIdx = 0;
+
+        try {
+          const prepWorkers = Array.from({ length: pool.threadCount }, async () => {
+            while (true) {
+              const idx = nextFileIdx++;
+              if (idx >= total) break;
+              const file = filesToProcess[idx];
+              try {
+                const processed = await pool.process(file, addWatermark);
+                await enqueuePrepared({
+                  originalFile: processed.originalFile,
+                  previewBlob: processed.previewBlob,
+                  width: processed.width,
+                  height: processed.height,
+                  faceDescriptors: null,
+                });
+              } catch {
+                failedCount += 1;
+                processedCount += 1;
+                setFailedUploads((prev) => [...prev, file.name]);
+                updateProgressUI('Falha ao gerar prévia da foto...', file.name);
+              }
+            }
+          });
+          await Promise.all(prepWorkers);
+        } finally {
+          pool.dispose();
+        }
+      }
+
+      producerDone = true;
+      notifyQueue();
+    };
+
+    try {
+      await Promise.all([runProducer(), ...uploadWorkers]);
+    } finally {
+      setUploadProgress({
+        active: false,
+        processed: 0,
+        current: 0,
+        total: 0,
+        currentFile: '',
+        stage: '',
+      });
+
+      if (photosInputRef.current) {
+        photosInputRef.current.value = '';
+      }
     }
 
     await onRefreshEvents();
+
+    const elapsedSec = Math.max(1, Math.round((Date.now() - startTimeMs) / 1000));
+    const speedNote =
+      elapsedSec >= 60
+        ? `${Math.floor(elapsedSec / 60)}m${elapsedSec % 60}s`
+        : `${elapsedSec}s`;
 
     if (failedCount === 0) {
       playUiSoundEffect('accordion-open');
       notify(
         'ok',
-        `${uploadedCount} ${uploadedCount === 1 ? 'foto enviada' : 'fotos enviadas'} com 2 vias linkadas (Original + GALANTIS).`
+        `${uploadedCount} ${uploadedCount === 1 ? 'foto enviada' : 'fotos enviadas'} em ${speedNote} (${backendLabel})${!faceModelsReady ? ' • Clique em "Indexar Rostos" se quiser ativar busca facial.' : '.'}`
       );
     } else {
       notify(
         'error',
-        `${uploadedCount} enviadas e ${failedCount} falharam. Clique em "Ver Falhas" abaixo para checar os arquivos que deram erro.`
+        `${uploadedCount} enviadas e ${failedCount} falharam em ${speedNote}. Verifique a lista de falhas abaixo.`
       );
     }
   };
 
+  /**
+   * Turbo post-upload facial indexer:
+   * Pre-fetches & decodes up to 4 previews ahead in parallel so the GPU never waits on network,
+   * and fires Firestore PATCH saves concurrently in the background.
+   */
   const handleIndexUnscannedPhotos = async () => {
     if (!managingEvent || uploadProgress.active) return;
     const pending = eventPhotos.filter((p) => !p.hasFaceData);
@@ -573,31 +804,88 @@ export default function FotoLinkAdminPanel({
       return;
     }
 
+    const eventId = managingEvent.id;
+    const total = pending.length;
+    const startTimeMs = Date.now();
+
     setFeedbackMsg(null);
     setUploadProgress({
       active: true,
+      processed: 0,
       current: 0,
-      total: pending.length,
-      currentFile: '',
-      stage: 'Carregando IA facial gratuita...',
+      total,
+      currentFile: pending[0].originalName,
+      stage: 'Ativando GPU (WebGL) e carregando IA facial...',
     });
 
     try {
       await ensureFaceModelsLoaded();
+      const backendLabel = `${getActiveFaceBackend()} • Indexação Turbo`;
+
       let indexed = 0;
-      for (let i = 0; i < pending.length; i++) {
-        const photo = pending[i];
-        setUploadProgress({
-          active: true,
-          current: i + 1,
-          total: pending.length,
-          currentFile: photo.originalName,
-          stage: 'Indexando rostos na foto...',
-        });
+      let processed = 0;
+      const prefetchWindow = 4;
+      const bitmapPromises = new Map<number, Promise<ImageBitmap | null>>();
+
+      const fetchPreviewBitmap = async (url: string): Promise<ImageBitmap | null> => {
         try {
-          const descriptors = await extractAllFaceDescriptors(photo.previewUrl);
-          const res = await fetch(
-            `/api/fotolink/admin/events/${encodeURIComponent(managingEvent.id)}/photos`,
+          const res = await fetch(url);
+          if (!res.ok) return null;
+          const blob = await res.blob();
+          if (typeof createImageBitmap === 'function') {
+            return await createImageBitmap(blob);
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      };
+
+      const ensurePrefetch = (startIdx: number) => {
+        for (let j = startIdx; j < Math.min(total, startIdx + prefetchWindow); j++) {
+          if (!bitmapPromises.has(j)) {
+            bitmapPromises.set(j, fetchPreviewBitmap(pending[j].previewUrl));
+          }
+        }
+      };
+
+      ensurePrefetch(0);
+      const patchPromises: Promise<void>[] = [];
+
+      for (let i = 0; i < total; i++) {
+        const photo = pending[i];
+        ensurePrefetch(i + 1);
+
+        try {
+          const bmp = await bitmapPromises.get(i);
+          bitmapPromises.delete(i);
+
+          let descriptors: number[][];
+          if (bmp) {
+            try {
+              descriptors = await extractAllFaceDescriptors(bmp);
+            } finally {
+              bmp.close();
+            }
+          } else {
+            descriptors = await extractAllFaceDescriptors(photo.previewUrl);
+          }
+
+          processed += 1;
+          const elapsedMin = Math.max(0.05, (Date.now() - startTimeMs) / 60000);
+          setUploadProgress({
+            active: true,
+            processed,
+            current: indexed,
+            total,
+            currentFile: photo.originalName,
+            stage: 'Detectando rostos na GPU e salvando em paralelo...',
+            backendLabel,
+            photosPerMin: processed >= 2 ? Math.round(processed / elapsedMin) : undefined,
+          });
+
+          const patchTask = fetch(
+            `/api/fotolink/admin/events/${encodeURIComponent(eventId)}/photos`,
             {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
@@ -606,24 +894,36 @@ export default function FotoLinkAdminPanel({
                 faceDescriptors: descriptors,
               }),
             }
-          );
-          if (res.ok) {
-            indexed += 1;
-            setEventPhotos((prev) =>
-              prev.map((p) => (p.id === photo.id ? { ...p, hasFaceData: true } : p))
-            );
+          )
+            .then((res) => {
+              if (res.ok) {
+                indexed += 1;
+                setEventPhotos((prev) =>
+                  prev.map((p) => (p.id === photo.id ? { ...p, hasFaceData: true } : p))
+                );
+              }
+            })
+            .catch(() => {});
+
+          patchPromises.push(patchTask);
+          if (patchPromises.length >= 6) {
+            await patchPromises.shift();
           }
         } catch {
-          // continue indexing remaining photos
+          bitmapPromises.delete(i);
+          processed += 1;
         }
       }
+
+      await Promise.all(patchPromises);
       playUiSoundEffect('accordion-open');
-      notify('ok', `${indexed} foto(s) indexada(s) para reconhecimento facial instantâneo.`);
+      notify('ok', `${indexed} foto(s) indexada(s) em modo turbo (${getActiveFaceBackend()}).`);
     } catch {
       notify('error', 'Não foi possível carregar os modelos de reconhecimento facial.');
     } finally {
       setUploadProgress({
         active: false,
+        processed: 0,
         current: 0,
         total: 0,
         currentFile: '',
@@ -1353,33 +1653,102 @@ export default function FotoLinkAdminPanel({
           {tab === 'photos' && managingEvent && (
             <div className="flex flex-col gap-6">
 
-              {/* Toolbar */}
-              <div className="flex items-center gap-3 bg-white/5 rounded-2xl p-4 border border-white/10">
-                <span className="text-[12px] uppercase tracking-[0.1em] text-white/50 font-medium">Modo de Envio:</span>
+              {/* Turbo Upload Toolbar */}
+              <div className="flex flex-col gap-3 bg-white/[0.04] rounded-2xl p-4 border border-white/10">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] uppercase tracking-[0.14em] text-white/50 font-medium">
+                      Duplicadas:
+                    </span>
+                    <button
+                      type="button"
+                      disabled={uploadProgress.active}
+                      onClick={() => setUploadBehavior('skip')}
+                      className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold uppercase tracking-[0.1em] transition-all cursor-pointer disabled:opacity-45 ${
+                        uploadBehavior === 'skip'
+                          ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
+                          : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      Pular Existentes
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => setUploadBehavior('skip')}
-                  className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold uppercase tracking-[0.1em] transition-all ${
-                    uploadBehavior === 'skip'
-                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
-                      : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  Pular Existentes
-                </button>
+                    <button
+                      type="button"
+                      disabled={uploadProgress.active}
+                      onClick={() => setUploadBehavior('overwrite')}
+                      className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold uppercase tracking-[0.1em] transition-all cursor-pointer disabled:opacity-45 ${
+                        uploadBehavior === 'overwrite'
+                          ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                          : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      Sobrescrever Tudo
+                    </button>
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={() => setUploadBehavior('overwrite')}
-                  className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold uppercase tracking-[0.1em] transition-all ${
-                    uploadBehavior === 'overwrite'
-                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
-                      : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  Sobrescrever Tudo
-                </button>
+                  {/* Concurrency / RAM & CPU parallelism selector */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] uppercase tracking-[0.14em] text-white/50 font-medium inline-flex items-center gap-1">
+                      <Zap className="w-3.5 h-3.5 text-amber-300" />
+                      <span>Velocidade:</span>
+                    </span>
+                    {([2, 4, 6] as const).map((level) => (
+                      <button
+                        key={level}
+                        type="button"
+                        disabled={uploadProgress.active}
+                        onClick={() => setUploadConcurrency(level)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold uppercase tracking-[0.1em] transition-all cursor-pointer disabled:opacity-45 ${
+                          uploadConcurrency === level
+                            ? 'bg-sky-500/20 border-sky-400/50 text-sky-100'
+                            : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        {level === 2 ? 'Normal 2x' : level === 4 ? 'Turbo 4x' : 'Máximo 6x'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Face AI mode toggle: GPU on upload vs Express upload (index later) */}
+                <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] uppercase tracking-[0.14em] text-white/50 font-medium inline-flex items-center gap-1">
+                      <Cpu className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>IA Facial:</span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={uploadProgress.active}
+                      onClick={() => setDetectFacesOnUpload(true)}
+                      className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold uppercase tracking-[0.1em] transition-all cursor-pointer disabled:opacity-45 ${
+                        detectFacesOnUpload
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-100'
+                          : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      Na Hora (GPU + Pipeline)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={uploadProgress.active}
+                      onClick={() => setDetectFacesOnUpload(false)}
+                      className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold uppercase tracking-[0.1em] transition-all cursor-pointer disabled:opacity-45 ${
+                        !detectFacesOnUpload
+                          ? 'bg-amber-500/20 border-amber-400/50 text-amber-100'
+                          : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      Envio Expresso (Indexar Depois)
+                    </button>
+                  </div>
+                  <span className="text-[11px] text-white/45">
+                    {detectFacesOnUpload
+                      ? 'Decodificação única + GPU WebGL + uploads em paralelo.'
+                      : 'Multi-Core Workers sem esperar IA: velocidade máxima de upload.'}
+                  </span>
+                </div>
               </div>
 
               {/* Upload Dropzone */}
@@ -1408,14 +1777,42 @@ export default function FotoLinkAdminPanel({
                 />
 
                 {uploadProgress.active ? (
-                  <div className="max-w-md mx-auto flex flex-col items-center gap-3">
-                    <p className="text-[12px] uppercase tracking-[0.22em] text-white/85">
-                      {uploadProgress.current} de {uploadProgress.total} •{' '}
-                      {Math.round((uploadProgress.current / uploadProgress.total) * 100)}%
+                  <div className="max-w-lg mx-auto flex flex-col items-center gap-3">
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {uploadProgress.backendLabel && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] uppercase tracking-[0.16em] text-emerald-200 font-semibold">
+                          {uploadProgress.backendLabel}
+                        </span>
+                      )}
+                      {typeof uploadProgress.photosPerMin === 'number' &&
+                        uploadProgress.photosPerMin > 0 && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-[10px] uppercase tracking-[0.16em] text-amber-200 font-semibold">
+                            ~{uploadProgress.photosPerMin} fotos/min
+                          </span>
+                        )}
+                    </div>
+
+                    <p className="text-[12px] uppercase tracking-[0.22em] text-white/90">
+                      Enviadas: {uploadProgress.current}/{uploadProgress.total} • Preparadas:{' '}
+                      {uploadProgress.processed}/{uploadProgress.total} (
+                      {Math.round(
+                        (uploadProgress.current / Math.max(1, uploadProgress.total)) * 100
+                      )}
+                      %)
                     </p>
-                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+
+                    {/* Dual-layer progress bar: subtle translucent bar for prepared in RAM, solid white for uploaded */}
+                    <div className="relative w-full h-2 rounded-full bg-white/10 overflow-hidden">
                       <div
-                        className="h-full bg-white transition-all duration-300"
+                        className="absolute inset-y-0 left-0 bg-sky-400/40 transition-all duration-300"
+                        style={{
+                          width: `${Math.round(
+                            (uploadProgress.processed / Math.max(1, uploadProgress.total)) * 100
+                          )}%`,
+                        }}
+                      />
+                      <div
+                        className="relative h-full bg-white transition-all duration-300"
                         style={{
                           width: `${Math.round(
                             (uploadProgress.current / Math.max(1, uploadProgress.total)) * 100
@@ -1423,6 +1820,7 @@ export default function FotoLinkAdminPanel({
                         }}
                       />
                     </div>
+
                     <p className="text-[12.5px] text-white/60 truncate max-w-full">
                       {uploadProgress.stage} ({uploadProgress.currentFile})
                     </p>
@@ -1439,9 +1837,9 @@ export default function FotoLinkAdminPanel({
                       Arraste as fotos originais ou clique para selecionar
                     </p>
                     <p className="text-[12.5px] text-white/50 max-w-lg">
-                      Para cada foto, o sistema gera localmente 2 vias linkadas: uma leve com
-                      marca d’água <strong className="text-white/80">GALANTIS</strong> para
-                      exibição e a original protegida para download após o pagamento.
+                      Modo Turbo ativo: processa em paralelo na GPU/CPU do seu PC com fila em RAM
+                      e envia <strong className="text-white/80">{uploadConcurrency} fotos ao mesmo tempo</strong>{' '}
+                      (Original + prévia GALANTIS).
                     </p>
                   </div>
                 )}
